@@ -683,66 +683,69 @@ fn switch_model_thread(pack: String, switching: Arc<AtomicBool>) {
 /// `piw://` custom protocol; actions leave through wry IPC.
 const BAR_SCRIPT: &str = r##"
 (() => {
-  const H = 36;
+  const H = 38;
+  const LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAYAAAD0eNT6AAAHmUlEQVR42u3WMQ0AIAxE0RrowIR/V8ioAzrhgK1veAYuueRHrn0BgFnCCAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAAAsAQACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAAAgAIwCAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAACABDAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAACAAjAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACIA3QB0ABhIAAgAAASAABAAAAkAACAAABIAAEAAACAABIAAAEAACQAAAIAAEgAAAQAAIAAEAgAAQAAIAAAEgAAQAAAJAAAgAAASAABAAAAgAASAAABAAAkAAACAABIAAAEAACAABAIAAEAACAAABIACcAEAACAABAIAAEAACAAABIAAEAAACQAAIAAAEgAAQAAAIAAEgAAAQAAJAAAAgAASAAABAAAgAAQCAABAAAgAAASAABAAAAkAACAAABIAAEAAACAABIAAAEAACQAAAIAAEgAAAQAAIAAEAIAAEgAAAQAAIAAEAgAAQAAIAAAEgAAQAAAJAAAgAAASAABAAAAgAASAAABAAAkAAACAABIAAAEAACAABAIAAEAACAAABIAAEAAACQAAIAAAEgAAQAAAIAAEgAAAQAAJAAAAgAASAAAAQAAJAAAAgAASAAABAAAgAAQCAABAAAgAAASAABAAAAkAACAAABIAAEAAACAABIAAAEAACQAAAIAAEgAAAQAAIAAEAgAAQAACAAAAABAAAIAAAAAEAAAgAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAACAAjAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAQAAYAQAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAAAgAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAAAAAgAAEAAAgAAAAAQAACAAAAABAAAIAABAAACAADACAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAAEAAAAACAAAQAACAAAAABAAAIAAAAAEAAAgAABAAAIAAAAAEAAAgAAAAAQAACAAAQAAAAAIAABAAAIAAAAAEAADwWQML/HEKX/aOZQAAAABJRU5ErkJggg==";
   const CSS = `
     pi-web-app { top: ${H}px !important; height: calc(100dvh - ${H}px) !important; }
     #piw-bar {
       position: fixed; top: 0; left: 0; right: 0; height: ${H}px;
-      z-index: 2147483647; display: flex; align-items: center; gap: 8px;
-      padding: 0 6px 0 10px; background: var(--pi-bg, #f7f1e6);
-      color: var(--pi-text, #15131b); font: 12.5px system-ui, sans-serif;
+      z-index: 2147483647; display: flex; align-items: center; gap: 10px;
+      padding: 0 4px 0 12px; background: var(--pi-bg, #f7f1e6);
+      color: var(--pi-text, #15131b); font: 13px system-ui, sans-serif;
       user-select: none; -webkit-user-select: none;
     }
-    #piw-bar .piw-title { font-weight: 600; white-space: nowrap; }
-    #piw-bar .piw-distro { opacity: .6; font-weight: 400; margin-left: 6px; }
+    #piw-bar .piw-logo { width: 18px; height: 18px; flex: none; display: block; }
+    #piw-bar.piw-dark .piw-logo { filter: invert(1) hue-rotate(180deg); }
+    #piw-bar .piw-wsl { white-space: nowrap; opacity: .85; }
     #piw-bar .piw-spacer { flex: 1; }
     #piw-ctl {
-      display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px;
-      border: 1px solid var(--pi-border, #bbb); border-radius: 6px; cursor: pointer;
+      display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px;
+      border: none; border-radius: 6px; cursor: pointer;
       background: transparent; color: inherit; font: inherit; white-space: nowrap;
     }
     #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
-    #piw-dot { width: 8px; height: 8px; border-radius: 50%; background: #8a8a8a; flex: none; }
+    #piw-ctl.piw-muted { opacity: .55; }
+    #piw-dot { width: 6px; height: 6px; border-radius: 50%; background: #8a8a8a; flex: none; }
     #piw-dot.run { background: #2ecc71; }
     #piw-dot.gen { background: #3498db; }
     #piw-dot.load { background: #f1c40f; }
     #piw-pop {
-      position: fixed; top: ${H + 4}px; left: 10px; min-width: 280px;
+      position: fixed; top: ${H + 6}px; left: 12px; min-width: 260px;
       z-index: 2147483647; background: var(--pi-surface, #fff);
       border: 1px solid var(--pi-border, #bbb); border-radius: 8px; padding: 4px;
       display: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); color: var(--pi-text, #111);
-      font: 12.5px system-ui, sans-serif;
+      font: 13px system-ui, sans-serif;
     }
     #piw-pop.open { display: block; }
     .piw-item {
-      padding: 7px 10px; border-radius: 6px; cursor: pointer;
+      padding: 8px 12px; border-radius: 6px; cursor: pointer;
       display: flex; gap: 8px; align-items: center; font: inherit;
     }
     .piw-item:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
-    .piw-item.cur::after { content: "●"; margin-left: auto; font-size: 9px; opacity: .7; }
-    #piw-confirm { display: none; align-items: center; gap: 8px; white-space: nowrap; }
+    .piw-item.cur::after { content: "●"; margin-left: auto; font-size: 8px; opacity: .6; }
+    #piw-confirm { display: none; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; }
     #piw-confirm.show { display: flex; }
     #piw-confirm button {
-      font: inherit; border: 1px solid var(--pi-border, #bbb); border-radius: 6px;
-      background: transparent; color: inherit; padding: 2px 10px; cursor: pointer;
+      font: inherit; border: none; border-radius: 6px;
+      background: transparent; color: inherit; padding: 3px 10px; cursor: pointer;
     }
-    #piw-confirm button.piw-yes {
-      background: var(--pi-accent, #7c3cff); color: #fff; border-color: transparent;
-    }
+    #piw-confirm button:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
+    #piw-confirm button.piw-yes { color: var(--pi-accent, #7c3cff); font-weight: 500; }
     .piw-wbtn {
-      width: 42px; height: ${H}px; border: none; background: transparent;
+      width: 40px; height: ${H}px; border: none; background: transparent;
       color: inherit; cursor: pointer; display: flex; align-items: center;
-      justify-content: center; padding: 0; flex: none;
+      justify-content: center; padding: 0; flex: none; opacity: .8;
     }
-    .piw-wbtn:hover { background: color-mix(in srgb, var(--pi-text) 10%, transparent); }
+    .piw-wbtn:hover { background: color-mix(in srgb, var(--pi-text) 10%, transparent); opacity: 1; }
     .piw-wbtn.piw-close:hover { background: #c42b1c; color: #fff; }
     .piw-wbtn svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
   `;
   const BAR_HTML =
-    '<span class="piw-title">Pi Web<span class="piw-distro" id="piw-distro"></span></span>' +
+    '<img class="piw-logo" alt="" src="' + LOGO + '">' +
+    '<span class="piw-wsl" id="piw-wsl"></span>' +
     '<button id="piw-ctl" title="basalt: выбор модели">' +
       '<span id="piw-dot"></span><span id="piw-label">basalt…</span>' +
-      '<span style="opacity:.55">▾</span>' +
+      '<span style="opacity:.5">▾</span>' +
     '</button>' +
     '<span class="piw-spacer"></span>' +
     '<span id="piw-confirm">Перезапустить basalt с <b id="piw-cname"></b>?' +
@@ -778,22 +781,46 @@ const BAR_SCRIPT: &str = r##"
 
     const $ = (id) => document.getElementById(id);
 
+    // The logo is dark-on-transparent; invert it (hue preserved) on dark themes.
+    function applyTheme() {
+      let bg = "";
+      try {
+        bg = getComputedStyle(document.documentElement).getPropertyValue("--pi-bg").trim();
+        if (!bg) bg = getComputedStyle(document.body).getPropertyValue("--pi-bg").trim();
+      } catch (e) {}
+      let dark = false;
+      const m = bg.match(/^#([0-9a-f]{6}|[0-9a-f]{3})$/i);
+      if (m) {
+        const hex = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        dark = 0.299 * r + 0.587 * g + 0.114 * b < 128;
+      }
+      bar.classList.toggle("piw-dark", dark);
+    }
+
     function render() {
       if (!state) return;
-      $("piw-distro").textContent = state.distro ? `(WSL: ${state.distro})` : "";
+      applyTheme();
+      $("piw-wsl").textContent = state.distro ? `(WSL: ${state.distro})` : "";
       const dot = $("piw-dot");
       const label = $("piw-label");
+      const ctl = $("piw-ctl");
       dot.className = "";
+      ctl.classList.remove("piw-muted");
       if (!state.running) {
         label.textContent = "basalt · остановлен";
+        ctl.classList.add("piw-muted");
       } else if (state.loading) {
         label.textContent = "загрузка модели…";
         dot.className = "load";
       } else if (!state.loaded) {
         label.textContent = "basalt · не загружен";
+        ctl.classList.add("piw-muted");
       } else {
         const name = state.model || "?";
-        label.textContent = name + " · decode: " + fmtSpeed(state.speed) + " tok/s";
+        label.textContent = name + " · " + fmtSpeed(state.speed) + " tok/s";
         dot.className = state.generating ? "gen" : "run";
       }
       const key = state.packs.join("|") + "#" + (state.cfg_pack || "");
@@ -852,8 +879,6 @@ const BAR_SCRIPT: &str = r##"
     $("piw-max").onclick = () => send("max");
     $("piw-close").onclick = () => send("hide");
 
-    // Drag: left-press on the bar (not on controls) moves the frameless
-    // window via pointer capture + native SetWindowPos.
     // Drag: the page reports press/release; a native loop follows the cursor.
     bar.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
