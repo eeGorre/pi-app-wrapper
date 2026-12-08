@@ -23,8 +23,9 @@ principle as Antigravity's desktop client.
   (keeping `WS_THICKFRAME`, so DWM shadow, border-resize and Win11 rounding
   stay native) and replaced by an HTML title bar injected into the page.
   The bar blends with the active pi-web theme (`--pi-bg` / `--pi-text`),
-  carries the window controls (minimize / maximize / close via Win32
-  messages) and is draggable (`WM_NCLBUTTONDOWN` + `HTCAPTION` trick).
+  carries the window controls (minimize / maximize, and close which parks
+  the app in the system tray — the tray icon menu opens or quits it) and is
+  draggable (native cursor-follow loop while the bar is pressed).
 - The bar hosts a **basalt control**: a model picker over the `.basalt`
   packs in the models directory, plus the running model name and live
   decode speed. State is polled natively from basalt's `/health` and

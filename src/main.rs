@@ -55,6 +55,7 @@ const POLL_MS: u64 = 1500;
 
 /// Minimal Win32 surface: frameless style surgery, window controls and the
 /// caption-drag trick. Everything else goes through tao/wry.
+#[allow(unsafe_code, non_snake_case)]
 mod win32 {
     pub const GWL_STYLE: i32 = -16;
     pub const WS_CAPTION: usize = 0x00C0_0000;
@@ -66,10 +67,73 @@ mod win32 {
     pub const SW_MINIMIZE: i32 = 6;
     pub const SW_RESTORE: i32 = 9;
     pub const SW_MAXIMIZE: i32 = 3;
+    pub const SW_HIDE: i32 = 0;
+    pub const SW_SHOW: i32 = 5;
     pub const WM_CLOSE: u32 = 0x0010;
-    pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
-    pub const HTCAPTION: isize = 2;
     pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Tray machinery
+    pub const HWND_MESSAGE: isize = -3;
+    pub const WM_APP_TRAY: u32 = 0x8001;
+    pub const TRAY_RBUTTONUP: u32 = 0x0205;
+    pub const TRAY_LBUTTONDBLCLK: u32 = 0x0203;
+    pub const NIF_MESSAGE: u32 = 0x01;
+    pub const NIF_ICON: u32 = 0x02;
+    pub const NIF_TIP: u32 = 0x04;
+    pub const NIM_ADD: u32 = 0x00;
+    pub const NIM_DELETE: u32 = 0x02;
+    pub const IMAGE_ICON: u32 = 1;
+    pub const LR_SHARED: u32 = 0x8000;
+    pub const MF_STRING: u32 = 0x0000;
+    pub const ID_OPEN: isize = 1;
+    pub const ID_QUIT: isize = 2;
+    pub const ICON_RES_ID: isize = 1; // resource id written by build.rs
+
+    #[repr(C)]
+    pub struct POINT {
+        pub x: i32,
+        pub y: i32,
+    }
+
+    #[repr(C)]
+    pub struct RECT {
+        pub L: i32,
+        pub T: i32,
+        pub R: i32,
+        pub B: i32,
+    }
+
+    #[repr(C)]
+    pub struct WNDCLASSW {
+        pub style: u32,
+        pub lpfnWndProc: isize,
+        pub cbClsExtra: i32,
+        pub cbWndExtra: i32,
+        pub hInstance: isize,
+        pub hIcon: isize,
+        pub hCursor: isize,
+        pub hbrBackground: isize,
+        pub lpszMenuName: *const u16,
+        pub lpszClassName: *const u16,
+    }
+
+    #[repr(C)]
+    pub struct NOTIFYICONDATAW {
+        pub cb_size: u32,
+        pub hwnd: isize,
+        pub u_id: u32,
+        pub u_flags: u32,
+        pub u_callback_message: u32,
+        pub h_icon: isize,
+        pub sz_tip: [u16; 128],
+        pub dw_state: u32,
+        pub dw_state_mask: u32,
+        pub sz_info: [u16; 256],
+        pub u_timeout_or_version: u32,
+        pub sz_info_title: [u16; 64],
+        pub dw_info_flags: u32,
+        pub guid_item: [u32; 4],
+        pub h_balloon_icon: isize,
+    }
 
     extern "system" {
         pub fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
@@ -85,9 +149,244 @@ mod win32 {
         ) -> i32;
         pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         pub fn IsZoomed(hwnd: isize) -> i32;
+        pub fn IsIconic(hwnd: isize) -> i32;
         pub fn PostMessageW(hwnd: isize, msg: u32, wparam: isize, lparam: isize) -> i32;
-        pub fn SendMessageW(hwnd: isize, msg: u32, wparam: isize, lparam: isize) -> isize;
         pub fn SetWindowTextW(hwnd: isize, text: *const u16) -> i32;
+        pub fn RegisterClassW(cls: *const WNDCLASSW) -> u16;
+        pub fn CreateWindowExW(
+            ex: u32,
+            cls: *const u16,
+            name: *const u16,
+            style: u32,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            parent: isize,
+            menu: isize,
+            inst: isize,
+            param: isize,
+        ) -> isize;
+        pub fn DefWindowProcW(hwnd: isize, msg: u32, wp: isize, lp: isize) -> isize;
+        pub fn Shell_NotifyIconW(msg: u32, data: *const NOTIFYICONDATAW) -> bool;
+        pub fn LoadImageW(
+            inst: isize,
+            name: *const u16,
+            type_: u32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> isize;
+        pub fn GetModuleHandleW(name: *const u16) -> isize;
+        pub fn GetWindowRect(hwnd: isize, rect: *mut RECT) -> i32;
+        pub fn GetCursorPos(pt: *mut POINT) -> bool;
+        pub fn CreatePopupMenu() -> isize;
+        pub fn AppendMenuW(menu: isize, flags: u32, id: isize, text: *const u16) -> bool;
+        pub fn SetForegroundWindow(hwnd: isize) -> bool;
+        pub fn TrackPopupMenu(
+            menu: isize,
+            flags: u32,
+            x: i32,
+            y: i32,
+            reserved: i32,
+            hwnd: isize,
+            rect: *const (),
+        ) -> i32;
+        pub fn DestroyMenu(menu: isize) -> bool;
+    }
+}
+
+/// Main window handle, shared with the tray window procedure.
+static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Leaked NOTIFYICONDATAW pointer (as usize: raw pointers are not Send).
+static TRAY_NID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Whether the tray icon was successfully registered.
+static TRAY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn wide(s: &str) -> Vec<u16> {
+    let mut v: Vec<u16> = s.encode_utf16().collect();
+    v.push(0);
+    v
+}
+
+fn show_main() {
+    #[allow(unsafe_code)]
+    unsafe {
+        let h = MAIN_HWND.load(Ordering::SeqCst);
+        if h != 0 {
+            if win32::IsIconic(h) != 0 {
+                win32::ShowWindow(h, win32::SW_RESTORE);
+            } else {
+                win32::ShowWindow(h, win32::SW_SHOW);
+            }
+            win32::SetForegroundWindow(h);
+        }
+    }
+}
+
+fn quit_app() {
+    #[allow(unsafe_code)]
+    unsafe {
+        if let Some(nid_usize) = {
+            let v = TRAY_NID.load(Ordering::SeqCst);
+            if v == 0 { None } else { Some(v as *const win32::NOTIFYICONDATAW) }
+        } {
+            win32::Shell_NotifyIconW(win32::NIM_DELETE, nid_usize);
+        }
+        let h = MAIN_HWND.load(Ordering::SeqCst);
+        if h != 0 {
+            win32::PostMessageW(h, win32::WM_CLOSE, 0, 0);
+        }
+    }
+}
+
+extern "system" fn tray_wndproc(hwnd: isize, msg: u32, wp: isize, lp: isize) -> isize {
+    if msg == win32::WM_APP_TRAY {
+        match lp as u32 {
+            win32::TRAY_LBUTTONDBLCLK => show_main(),
+            win32::TRAY_RBUTTONUP => {
+                #[allow(unsafe_code)]
+                unsafe {
+                    let mut pt = win32::POINT { x: 0, y: 0 };
+                    win32::GetCursorPos(&mut pt);
+                    let menu = win32::CreatePopupMenu();
+                    let t_open = wide("Open Pi Web");
+                    let t_quit = wide("Quit Pi Web");
+                    win32::AppendMenuW(menu, win32::MF_STRING, win32::ID_OPEN, t_open.as_ptr());
+                    win32::AppendMenuW(menu, win32::MF_STRING, win32::ID_QUIT, t_quit.as_ptr());
+                    win32::SetForegroundWindow(hwnd);
+                    let sel = win32::TrackPopupMenu(menu, 0, pt.x, pt.y, 0, hwnd, std::ptr::null());
+                    win32::DestroyMenu(menu);
+                    match sel as isize {
+                        win32::ID_OPEN => show_main(),
+                        win32::ID_QUIT => quit_app(),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        return 0;
+    }
+    #[allow(unsafe_code)]
+    unsafe {
+        win32::DefWindowProcW(hwnd, msg, wp, lp)
+    }
+}
+
+/// Drag state: while true, `drag_loop` follows the cursor with the window.
+static DRAG_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Native drag loop: the page only reports press/release; the window follows
+/// the cursor at ~60 Hz. Immune to WebView2 coordinate quirks.
+fn drag_loop() {
+    let mut last = win32::POINT { x: 0, y: 0 };
+    #[allow(unsafe_code)]
+    unsafe {
+        win32::GetCursorPos(&mut last);
+    }
+    while DRAG_ACTIVE.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(16));
+        #[allow(unsafe_code)]
+        unsafe {
+            let mut cur = win32::POINT { x: 0, y: 0 };
+            if !win32::GetCursorPos(&mut cur) {
+                continue;
+            }
+            let dx = cur.x - last.x;
+            let dy = cur.y - last.y;
+            last = cur;
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let h = MAIN_HWND.load(Ordering::SeqCst);
+            let mut r = std::mem::zeroed::<win32::RECT>();
+            if win32::GetWindowRect(h, &mut r) != 0 {
+                win32::SetWindowPos(
+                    h,
+                    0,
+                    r.L + dx,
+                    r.T + dy,
+                    0,
+                    0,
+                    win32::SWP_NOSIZE | win32::SWP_NOZORDER | win32::SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
+
+/// Hidden message-only window + tray icon (Strata-style: the close button
+/// parks the app in the tray; the icon menu opens or quits it).
+fn init_tray(tao_hwnd: isize) {
+    MAIN_HWND.store(tao_hwnd, Ordering::SeqCst);
+    #[allow(unsafe_code, function_casts_as_integer)]
+    unsafe {
+        let hinst = win32::GetModuleHandleW(std::ptr::null());
+        let class_name = wide("PiWebTrayClass");
+        let cls = win32::WNDCLASSW {
+            style: 0,
+            lpfnWndProc: tray_wndproc as isize,
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: 0,
+            hCursor: 0,
+            hbrBackground: 0,
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class_name.as_ptr(),
+        };
+        win32::RegisterClassW(&cls);
+        let msgwin = win32::CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            win32::HWND_MESSAGE,
+            0,
+            hinst,
+            0,
+        );
+        if msgwin == 0 {
+            return;
+        }
+        let icon = win32::LoadImageW(
+            hinst,
+            (win32::ICON_RES_ID) as *const u16,
+            win32::IMAGE_ICON,
+            0,
+            0,
+            win32::LR_SHARED,
+        );
+        let tip = wide("Pi Web");
+        let mut nid = win32::NOTIFYICONDATAW {
+            cb_size: std::mem::size_of::<win32::NOTIFYICONDATAW>() as u32,
+            hwnd: msgwin,
+            u_id: 1,
+            u_flags: win32::NIF_MESSAGE | win32::NIF_ICON | win32::NIF_TIP,
+            u_callback_message: win32::WM_APP_TRAY,
+            h_icon: icon,
+            sz_tip: [0; 128],
+            dw_state: 0,
+            dw_state_mask: 0,
+            sz_info: [0; 256],
+            u_timeout_or_version: 0,
+            sz_info_title: [0; 64],
+            dw_info_flags: 0,
+            guid_item: [0; 4],
+            h_balloon_icon: 0,
+        };
+        for (i, ch) in tip.iter().enumerate().take(128) {
+            nid.sz_tip[i] = *ch;
+        }
+        let nid_ptr: *const win32::NOTIFYICONDATAW = Box::leak(Box::new(nid));
+        let added = win32::Shell_NotifyIconW(win32::NIM_ADD, nid_ptr);
+        TRAY_NID.store(nid_ptr as usize, Ordering::SeqCst);
+        TRAY_OK.store(added, Ordering::SeqCst);
     }
 }
 
@@ -386,7 +685,7 @@ const BAR_SCRIPT: &str = r##"
 (() => {
   const H = 36;
   const CSS = `
-    body { padding-top: ${H}px !important; box-sizing: border-box !important; }
+    pi-web-app { top: ${H}px !important; height: calc(100dvh - ${H}px) !important; }
     #piw-bar {
       position: fixed; top: 0; left: 0; right: 0; height: ${H}px;
       z-index: 2147483647; display: flex; align-items: center; gap: 8px;
@@ -412,6 +711,7 @@ const BAR_SCRIPT: &str = r##"
       z-index: 2147483647; background: var(--pi-surface, #fff);
       border: 1px solid var(--pi-border, #bbb); border-radius: 8px; padding: 4px;
       display: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); color: var(--pi-text, #111);
+      font: 12.5px system-ui, sans-serif;
     }
     #piw-pop.open { display: block; }
     .piw-item {
@@ -450,10 +750,11 @@ const BAR_SCRIPT: &str = r##"
       '<button id="piw-no">Отмена</button></span>' +
     '<button class="piw-wbtn" id="piw-min" title="Свернуть"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
     '<button class="piw-wbtn" id="piw-max" title="Развернуть/восстановить"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>' +
-    '<button class="piw-wbtn piw-close" id="piw-close" title="Закрыть"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
+    '<button class="piw-wbtn piw-close" id="piw-close" title="Свернуть в трей"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
 
   let state = null;
   let pendingPack = null;
+  let packsKey = "";
 
   const send = (m) => {
     if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(m);
@@ -495,20 +796,27 @@ const BAR_SCRIPT: &str = r##"
         label.textContent = name + " · decode: " + fmtSpeed(state.speed) + " tok/s";
         dot.className = state.generating ? "gen" : "run";
       }
-      pop.innerHTML = "";
-      for (const p of state.packs) {
-        const it = document.createElement("div");
-        it.className = "piw-item" + (p === state.cfg_pack ? " cur" : "");
-        it.textContent = p;
-        it.onclick = () => choose(p);
-        pop.appendChild(it);
+      const key = state.packs.join("|") + "#" + (state.cfg_pack || "");
+      if (key !== packsKey) {
+        packsKey = key;
+        pop.innerHTML = "";
+        for (const p of state.packs) {
+          const it = document.createElement("div");
+          it.className = "piw-item";
+          it.textContent = p;
+          it.onclick = () => choose(p);
+          pop.appendChild(it);
+        }
+        if (!state.packs.length) {
+          const it = document.createElement("div");
+          it.className = "piw-item";
+          it.style.opacity = ".6";
+          it.textContent = "нет .basalt моделей";
+          pop.appendChild(it);
+        }
       }
-      if (!state.packs.length) {
-        const it = document.createElement("div");
-        it.className = "piw-item";
-        it.style.opacity = ".6";
-        it.textContent = "нет .basalt моделей";
-        pop.appendChild(it);
+      for (const it of pop.children) {
+        it.classList.toggle("cur", it.textContent === state.cfg_pack);
       }
     }
 
@@ -542,15 +850,19 @@ const BAR_SCRIPT: &str = r##"
     });
     $("piw-min").onclick = () => send("min");
     $("piw-max").onclick = () => send("max");
-    $("piw-close").onclick = () => send("close");
+    $("piw-close").onclick = () => send("hide");
 
-    // Drag: left-press on the bar (not on controls) hands over to the
-    // native caption-move loop via the host.
+    // Drag: left-press on the bar (not on controls) moves the frameless
+    // window via pointer capture + native SetWindowPos.
+    // Drag: the page reports press/release; a native loop follows the cursor.
     bar.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       if (e.target.closest("#piw-ctl, .piw-wbtn, #piw-confirm")) return;
-      send("drag");
+      send("dragstart");
+      e.preventDefault();
     });
+    document.addEventListener("pointerup", () => send("dragend"));
+    document.addEventListener("pointercancel", () => send("dragend"));
 
     async function poll() {
       try {
@@ -620,6 +932,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | win32::SWP_FRAMECHANGED,
         );
     }
+
+    // Tray icon: the close button parks the window here.
+    init_tray(hwnd_raw);
 
     let data_dir = user_data_dir();
     std::fs::create_dir_all(&data_dir)?;
@@ -694,15 +1009,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 })
                 .with_ipc_handler(move |req| {
                     let body = req.body();
-                    if body == "drag" {
-                        unsafe {
-                            win32::SendMessageW(
-                                hwnd_raw,
-                                win32::WM_NCLBUTTONDOWN,
-                                win32::HTCAPTION,
-                                0,
-                            );
+                    if body == "dragstart" {
+                        if !DRAG_ACTIVE.swap(true, Ordering::SeqCst) {
+                            std::thread::spawn(drag_loop);
                         }
+                    } else if body == "dragend" {
+                        DRAG_ACTIVE.store(false, Ordering::SeqCst);
                     } else if body == "min" {
                         unsafe {
                             win32::ShowWindow(hwnd_raw, win32::SW_MINIMIZE);
@@ -719,10 +1031,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 },
                             );
                         };
-                    } else if body == "close" {
-                        unsafe {
-                            win32::PostMessageW(hwnd_raw, win32::WM_CLOSE, 0, 0);
-                        };
+                    } else if body == "hide" {
+                        // Park in the tray; fall back to exiting when the
+                        // icon never registered (otherwise the window would
+                        // be unreachable).
+                        if TRAY_OK.load(Ordering::SeqCst) {
+                            unsafe {
+                                win32::ShowWindow(hwnd_raw, win32::SW_HIDE);
+                            };
+                        } else {
+                            unsafe {
+                                win32::PostMessageW(hwnd_raw, win32::WM_CLOSE, 0, 0);
+                            };
+                        }
                     } else if let Some(pack) = body.strip_prefix("switch:") {
                         let pack = pack.to_string();
                         let sw = Arc::clone(&switching_cmd);
