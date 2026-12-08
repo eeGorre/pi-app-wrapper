@@ -1,0 +1,12 @@
+[package]
+name = "pi-web-app"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone Windows desktop wrapper for the PI WEB web UI (WebView2); backend runs in WSL"
+
+[dependencies]
+wry = "0.58"
+tao = "0.38"
+
+[lints.rust]
+unsafe_code = "warn"
