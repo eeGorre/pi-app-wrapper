@@ -19,6 +19,10 @@ principle as Antigravity's desktop client.
   no-op, so repeated launches are safe.
 - WebView2 keeps a persistent profile in `%LOCALAPPDATA%\PiWebApp\UserData`
   (cache, localStorage, cookies survive restarts).
+- The native title bar is recolored via DWM to match the active pi-web theme
+  (`--pi-bg`): an injected script reports the color over wry IPC, and the
+  caption background plus light/dark glyphs follow it. The caption color
+  needs Windows 11 22H2+; older builds keep the default bar.
 
 ## Build (from WSL)
 

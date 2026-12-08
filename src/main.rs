@@ -11,6 +11,10 @@
 //! immediately. WSL2 mirrored networking makes the WSL loopback reachable
 //! from Windows at 127.0.0.1.
 //!
+//! The native caption is blended with the active web theme via DWM: an
+//! injected script reports the page's `--pi-bg` color over wry IPC and the
+//! host recolors the title bar (glyphs follow light/dark by luminance).
+//!
 //! Build for Windows from WSL/Linux with:
 //!   cargo build --release --target x86_64-pc-windows-gnu
 //! then place WebView2Loader.dll next to the exe (see README.md).
@@ -30,12 +34,84 @@ use tao::{
     event_loop::{ControlFlow, EventLoop},
     window::WindowBuilder,
 };
+use tao::rwh_06::{HasWindowHandle, RawWindowHandle};
 
 const DEFAULT_URL: &str = "http://127.0.0.1:8504";
 /// Hosts for which the app knows how to start the backend itself.
 const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 /// How long to wait for WSL to bring pi-web up before giving up.
 const BACKEND_WAIT_SECS: u64 = 30;
+
+/// Injected into the page: reports the active theme background (`--pi-bg`)
+/// to the host so the native caption can be blended with it. Polls because
+/// pi-web swaps themes at runtime; the diff guard keeps IPC quiet.
+const THEME_SCRIPT: &str = r#"
+(() => {
+  let last = "";
+  const send = () => {
+    if (!window.ipc || !window.ipc.postMessage) return;
+    let rgb = "";
+    const v = getComputedStyle(document.documentElement).getPropertyValue("--pi-bg").trim();
+    const m6 = v.match(/^#?([0-9a-f]{6})$/i);
+    const m3 = v.match(/^#?([0-9a-f]{3})$/i);
+    if (m6) {
+      const n = parseInt(m6[1], 16);
+      rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(",");
+    } else if (m3) {
+      const h = m3[1];
+      rgb = [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)].join(",");
+    }
+    if (rgb && rgb !== last) {
+      last = rgb;
+      window.ipc.postMessage("piweb-caption:" + rgb);
+    }
+  };
+  window.addEventListener("DOMContentLoaded", send);
+  setInterval(send, 500);
+})();
+"#;
+
+/// DWM attributes used to blend the native title bar with the web theme.
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const DWMWA_CAPTION_COLOR: u32 = 35;
+
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(hwnd: isize, attr: u32, pv: *const u32, cb: u32) -> i32;
+}
+
+/// Blend the native caption with the page theme: background color from the
+/// page, glyph color (light/dark) chosen by luminance. Best effort — older
+/// Windows builds simply keep the default caption.
+#[allow(unsafe_code)]
+fn apply_caption(hwnd: isize, rgb: &str) {
+    if hwnd == 0 {
+        return;
+    }
+    let mut parts = rgb.split(',');
+    let parse = |p: Option<&str>| p.and_then(|s| s.trim().parse::<u32>().ok());
+    let (Some(r), Some(g), Some(b)) = (
+        parse(parts.next()),
+        parse(parts.next()),
+        parse(parts.next()),
+    ) else {
+        return;
+    };
+    if r > 255 || g > 255 || b > 255 {
+        return;
+    }
+    let colorref = (b << 16) | (g << 8) | r; // COLORREF is 0x00BBGGRR
+    let luminance = (299 * r + 587 * g + 114 * b) / 1000;
+    let dark = u32::from(luminance < 128);
+    unsafe {
+        DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &colorref, 4);
+        let hr = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, 4);
+        if hr != 0 {
+            // Older builds expose the same attribute under id 19.
+            DwmSetWindowAttribute(hwnd, 19, &dark, 4);
+        }
+    }
+}
 
 /// Persistent WebView2 user-data directory (cache, localStorage, cookies).
 /// Without it WebView2 runs an ephemeral profile and everything is lost on
@@ -128,6 +204,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_min_inner_size(LogicalSize::new(640.0, 480.0))
         .build(&event_loop)?;
 
+    // Blend the native title bar with the web theme (best effort). The page
+    // reports its own --pi-bg over IPC once loaded; start with the light
+    // palette so the bar never flashes the default gray.
+    let hwnd_raw: isize = window
+        .window_handle()
+        .ok()
+        .and_then(|h| match h.as_raw() {
+            RawWindowHandle::Win32(w) => Some(w.hwnd.get() as isize),
+            _ => None,
+        })
+        .unwrap_or(0);
+    apply_caption(hwnd_raw, "247,241,230");
+
     let data_dir = user_data_dir();
     std::fs::create_dir_all(&data_dir)?;
     let mut web_context = wry::WebContext::new(Some(data_dir));
@@ -161,6 +250,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if ready.load(Ordering::SeqCst) {
             match wry::WebViewBuilder::new_with_web_context(&mut web_context)
                 .with_url(&url)
+                .with_initialization_script(THEME_SCRIPT)
+                .with_ipc_handler(move |req| {
+                    if let Some(rgb) = req.body().strip_prefix("piweb-caption:") {
+                        apply_caption(hwnd_raw, rgb);
+                    }
+                })
                 .build(&window)
             {
                 Ok(wv) => {
