@@ -4,6 +4,14 @@
 //! `PI_WEB_URL` environment variable) in a native window backed by
 //! WebView2 on Windows — no browser tabs, no address bar.
 //!
+//! The window is frameless: the native caption is stripped (keeping the
+//! resizable frame, so DWM shadow, border-resize and rounding stay native)
+//! and replaced by an HTML title bar injected into the page. The bar blends
+//! with the active pi-web theme (`--pi-bg`), carries the window controls,
+//! and hosts a basalt control: a model picker over the `.basalt` packs in
+//! the models directory plus the running model name and live decode speed
+//! (polled from basalt's `/health` and `/metrics`).
+//!
 //! Backend lifecycle (Antigravity-style): PI WEB runs inside WSL as systemd
 //! user services (`pi-web`, `pi-web-sessiond`). If the port is not answering
 //! at launch, the app starts the services through `wsl.exe` and waits for
@@ -11,106 +19,106 @@
 //! immediately. WSL2 mirrored networking makes the WSL loopback reachable
 //! from Windows at 127.0.0.1.
 //!
-//! The native caption is blended with the active web theme via DWM: an
-//! injected script reports the page's `--pi-bg` color over wry IPC and the
-//! host recolors the title bar (glyphs follow light/dark by luminance).
-//!
 //! Build for Windows from WSL/Linux with:
 //!   cargo build --release --target x86_64-pc-windows-gnu
 //! then place WebView2Loader.dll next to the exe (see README.md).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::borrow::Cow;
+use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tao::rwh_06::{HasWindowHandle, RawWindowHandle};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     window::WindowBuilder,
 };
-use tao::rwh_06::{HasWindowHandle, RawWindowHandle};
+use wry::http::{header, Response, StatusCode};
 
 const DEFAULT_URL: &str = "http://127.0.0.1:8504";
 /// Hosts for which the app knows how to start the backend itself.
 const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 /// How long to wait for WSL to bring pi-web up before giving up.
 const BACKEND_WAIT_SECS: u64 = 30;
+/// basalt's default port (health/metrics polling and the model switch flow).
+const BASALT_PORT: u16 = 8080;
+/// Bar state polling interval.
+const POLL_MS: u64 = 1500;
 
-/// Injected into the page: reports the active theme background (`--pi-bg`)
-/// to the host so the native caption can be blended with it. Polls because
-/// pi-web swaps themes at runtime; the diff guard keeps IPC quiet.
-const THEME_SCRIPT: &str = r#"
-(() => {
-  let last = "";
-  const send = () => {
-    if (!window.ipc || !window.ipc.postMessage) return;
-    let rgb = "";
-    const v = getComputedStyle(document.documentElement).getPropertyValue("--pi-bg").trim();
-    const m6 = v.match(/^#?([0-9a-f]{6})$/i);
-    const m3 = v.match(/^#?([0-9a-f]{3})$/i);
-    if (m6) {
-      const n = parseInt(m6[1], 16);
-      rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(",");
-    } else if (m3) {
-      const h = m3[1];
-      rgb = [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)].join(",");
+/// Minimal Win32 surface: frameless style surgery, window controls and the
+/// caption-drag trick. Everything else goes through tao/wry.
+mod win32 {
+    pub const GWL_STYLE: i32 = -16;
+    pub const WS_CAPTION: usize = 0x00C0_0000;
+    pub const SWP_NOSIZE: u32 = 0x0001;
+    pub const SWP_NOMOVE: u32 = 0x0002;
+    pub const SWP_NOZORDER: u32 = 0x0004;
+    pub const SWP_NOACTIVATE: u32 = 0x0010;
+    pub const SWP_FRAMECHANGED: u32 = 0x0020;
+    pub const SW_MINIMIZE: i32 = 6;
+    pub const SW_RESTORE: i32 = 9;
+    pub const SW_MAXIMIZE: i32 = 3;
+    pub const WM_CLOSE: u32 = 0x0010;
+    pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+    pub const HTCAPTION: isize = 2;
+    pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    extern "system" {
+        pub fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        pub fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+        pub fn SetWindowPos(
+            hwnd: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+        pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        pub fn IsZoomed(hwnd: isize) -> i32;
+        pub fn PostMessageW(hwnd: isize, msg: u32, wparam: isize, lparam: isize) -> i32;
+        pub fn SendMessageW(hwnd: isize, msg: u32, wparam: isize, lparam: isize) -> isize;
+        pub fn SetWindowTextW(hwnd: isize, text: *const u16) -> i32;
     }
-    if (rgb && rgb !== last) {
-      last = rgb;
-      window.ipc.postMessage("piweb-caption:" + rgb);
-    }
-  };
-  window.addEventListener("DOMContentLoaded", send);
-  setInterval(send, 500);
-})();
-"#;
-
-/// DWM attributes used to blend the native title bar with the web theme.
-const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
-const DWMWA_CAPTION_COLOR: u32 = 35;
-
-#[link(name = "dwmapi")]
-extern "system" {
-    fn DwmSetWindowAttribute(hwnd: isize, attr: u32, pv: *const u32, cb: u32) -> i32;
 }
 
-/// Blend the native caption with the page theme: background color from the
-/// page, glyph color (light/dark) chosen by luminance. Best effort — older
-/// Windows builds simply keep the default caption.
-#[allow(unsafe_code)]
-fn apply_caption(hwnd: isize, rgb: &str) {
-    if hwnd == 0 {
-        return;
-    }
-    let mut parts = rgb.split(',');
-    let parse = |p: Option<&str>| p.and_then(|s| s.trim().parse::<u32>().ok());
-    let (Some(r), Some(g), Some(b)) = (
-        parse(parts.next()),
-        parse(parts.next()),
-        parse(parts.next()),
-    ) else {
-        return;
-    };
-    if r > 255 || g > 255 || b > 255 {
-        return;
-    }
-    let colorref = (b << 16) | (g << 8) | r; // COLORREF is 0x00BBGGRR
-    let luminance = (299 * r + 587 * g + 114 * b) / 1000;
-    let dark = u32::from(luminance < 128);
-    unsafe {
-        DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &colorref, 4);
-        let hr = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, 4);
-        if hr != 0 {
-            // Older builds expose the same attribute under id 19.
-            DwmSetWindowAttribute(hwnd, 19, &dark, 4);
-        }
-    }
+/// State shared between the poller threads and the `piw://` protocol handler.
+#[derive(Default, Clone)]
+struct BarState {
+    distro: String,
+    packs: Vec<String>,
+    cfg_pack: Option<String>,
+    model: String,
+    loaded: bool,
+    loading: bool,
+    running: bool,
+    generating: bool,
+    speed: Option<f64>,
+}
+type Shared = Arc<Mutex<BarState>>;
+
+/// basalt installation root (override: `PIW_BASALT_HOME`).
+fn basalt_home() -> PathBuf {
+    std::env::var_os("PIW_BASALT_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\AI\basalt"))
+}
+
+/// Serve config whose `models[0].model` the picker rewrites
+/// (override: `PIW_BASALT_CONFIG`).
+fn basalt_config() -> PathBuf {
+    std::env::var_os("PIW_BASALT_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| basalt_home().join("models").join("qwen4-35b.json"))
 }
 
 /// Persistent WebView2 user-data directory (cache, localStorage, cookies).
@@ -176,8 +184,7 @@ fn ensure_backend(url: &str) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.creation_flags(win32::CREATE_NO_WINDOW);
     }
     let _ = cmd.status();
 
@@ -194,19 +201,392 @@ fn ensure_backend(url: &str) {
     );
 }
 
+/// Tiny HTTP GET against the local basalt server; `None` when unreachable.
+fn http_get(port: u16, path: &str) -> Option<String> {
+    let addr = ("127.0.0.1", port).to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(1500)))
+        .ok()?;
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).ok()?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (_, body) = text.split_once("\r\n\r\n")?;
+    Some(body.to_string())
+}
+
+/// Background poller: model packs on disk, config pack, basalt health and
+/// the live decode speed. Keeps `state` fresh for the `piw://` handler.
+fn poll_loop(state: Shared) {
+    let cfg = basalt_config();
+    loop {
+        {
+            let mut s = state.lock().unwrap();
+            if let Some(dir) = cfg.parent() {
+                if let Ok(rd) = std::fs::read_dir(dir) {
+                    let mut packs: Vec<String> = rd
+                        .flatten()
+                        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                        .filter(|n| n.ends_with(".basalt"))
+                        .map(|n| n.trim_end_matches(".basalt").to_string())
+                        .collect();
+                    packs.sort();
+                    s.packs = packs;
+                }
+            }
+            if let Ok(text) = std::fs::read_to_string(&cfg) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                    s.cfg_pack = v["models"][0]["model"]
+                        .as_str()
+                        .map(|m| m.trim_end_matches(".basalt").to_string());
+                }
+            }
+            match http_get(BASALT_PORT, "/health") {
+                Some(body) => {
+                    s.running = true;
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                        s.loaded = v["loaded"].as_bool().unwrap_or(false);
+                        s.loading = v["loading"].as_bool().unwrap_or(false);
+                    }
+                }
+                None => {
+                    s.running = false;
+                    s.loaded = false;
+                    s.loading = false;
+                }
+            }
+            if let Some(body) = http_get(BASALT_PORT, "/metrics") {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                    if let Some(m) = v["engine"]["model"].as_str() {
+                        s.model = m.to_string();
+                    }
+                    s.generating = v["live"]["state"].as_str().unwrap_or("idle") != "idle";
+                    if let Some(t) = v["live"]["tok_s"].as_f64() {
+                        s.speed = Some(t);
+                    } else if let Some(arr) = v["requests"].as_array() {
+                        s.speed = arr.first().and_then(|r| r["decode_tok_s"].as_f64());
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(POLL_MS));
+    }
+}
+
+/// One-shot distro detection for the title; also updates the native window
+/// text (Alt-Tab / taskbar tooltip) to match the bar.
+fn fetch_distro(state: &Shared, hwnd: isize) {
+    let mut cmd = Command::new("wsl.exe");
+    cmd.args(["-e", "sh", "-c", "echo $WSL_DISTRO_NAME"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(win32::CREATE_NO_WINDOW);
+    }
+    if let Ok(out) = cmd.output() {
+        let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        state.lock().unwrap().distro = name.clone();
+        #[allow(unsafe_code)]
+        unsafe {
+            let mut wide: Vec<u16> = format!("Pi Web (WSL: {name})").encode_utf16().collect();
+            wide.push(0);
+            win32::SetWindowTextW(hwnd, wide.as_ptr());
+        }
+    }
+}
+
+/// Rewrite `models[0].model` in the serve config (with a timestamped backup),
+/// unless the pack already matches.
+fn edit_config_model(pack: &str) -> std::io::Result<()> {
+    let path = basalt_config();
+    let want = format!("{pack}.basalt");
+    let text = std::fs::read_to_string(&path)?;
+    let mut v: serde_json::Value = serde_json::from_str(&text)?;
+    if v["models"][0]["model"].as_str() == Some(want.as_str()) {
+        return Ok(());
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = std::fs::copy(&path, format!("{}.bak-panel-{ts}", path.display()));
+    v["models"][0]["model"] = serde_json::json!(want);
+    std::fs::write(&path, serde_json::to_string_pretty(&v)?)?;
+    Ok(())
+}
+
+fn kill_basalt() {
+    let mut cmd = Command::new("taskkill.exe");
+    cmd.args(["/IM", "basalt.exe", "/F", "/T"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(win32::CREATE_NO_WINDOW);
+    }
+    let _ = cmd.status();
+    // Give the 27 GB engine time to release the port before relaunching.
+    for _ in 0..60 {
+        if !port_open("127.0.0.1", BASALT_PORT) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn launch_basalt() -> std::io::Result<()> {
+    let home = basalt_home();
+    let exe = home.join("bin").join("basalt.exe");
+    let cfg = basalt_config();
+    let py = home.join(r".venv\Scripts\python.exe");
+    let mut cmd = Command::new(exe);
+    cmd.args([
+        "serve",
+        "--config",
+        cfg.to_str().unwrap_or_default(),
+        "--python",
+        py.to_str().unwrap_or_default(),
+    ]);
+    cmd.current_dir(&home);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(win32::CREATE_NO_WINDOW);
+    }
+    cmd.spawn()?;
+    Ok(())
+}
+
+/// Model switch flow (runs off the UI thread): kill a running engine, point
+/// the config at the chosen pack, relaunch. The `switching` flag makes
+/// overlapping clicks no-ops.
+fn switch_model_thread(pack: String, switching: Arc<AtomicBool>) {
+    if switching.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if port_open("127.0.0.1", BASALT_PORT) {
+        kill_basalt();
+    }
+    let _ = edit_config_model(&pack);
+    let _ = launch_basalt();
+    switching.store(false, Ordering::SeqCst);
+}
+
+/// Injected title bar: theme-blended strip with the window controls, the
+/// basalt model picker (packs from disk, running model + decode speed) and
+/// a confirm step before restarting basalt. State arrives by polling the
+/// `piw://` custom protocol; actions leave through wry IPC.
+const BAR_SCRIPT: &str = r##"
+(() => {
+  const H = 36;
+  const CSS = `
+    body { padding-top: ${H}px !important; box-sizing: border-box !important; }
+    #piw-bar {
+      position: fixed; top: 0; left: 0; right: 0; height: ${H}px;
+      z-index: 2147483647; display: flex; align-items: center; gap: 8px;
+      padding: 0 6px 0 10px; background: var(--pi-bg, #f7f1e6);
+      color: var(--pi-text, #15131b); font: 12.5px system-ui, sans-serif;
+      user-select: none; -webkit-user-select: none;
+    }
+    #piw-bar .piw-title { font-weight: 600; white-space: nowrap; }
+    #piw-bar .piw-distro { opacity: .6; font-weight: 400; margin-left: 6px; }
+    #piw-bar .piw-spacer { flex: 1; }
+    #piw-ctl {
+      display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px;
+      border: 1px solid var(--pi-border, #bbb); border-radius: 6px; cursor: pointer;
+      background: transparent; color: inherit; font: inherit; white-space: nowrap;
+    }
+    #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
+    #piw-dot { width: 8px; height: 8px; border-radius: 50%; background: #8a8a8a; flex: none; }
+    #piw-dot.run { background: #2ecc71; }
+    #piw-dot.gen { background: #3498db; }
+    #piw-dot.load { background: #f1c40f; }
+    #piw-pop {
+      position: fixed; top: ${H + 4}px; left: 10px; min-width: 280px;
+      z-index: 2147483647; background: var(--pi-surface, #fff);
+      border: 1px solid var(--pi-border, #bbb); border-radius: 8px; padding: 4px;
+      display: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); color: var(--pi-text, #111);
+    }
+    #piw-pop.open { display: block; }
+    .piw-item {
+      padding: 7px 10px; border-radius: 6px; cursor: pointer;
+      display: flex; gap: 8px; align-items: center; font: inherit;
+    }
+    .piw-item:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
+    .piw-item.cur::after { content: "●"; margin-left: auto; font-size: 9px; opacity: .7; }
+    #piw-confirm { display: none; align-items: center; gap: 8px; white-space: nowrap; }
+    #piw-confirm.show { display: flex; }
+    #piw-confirm button {
+      font: inherit; border: 1px solid var(--pi-border, #bbb); border-radius: 6px;
+      background: transparent; color: inherit; padding: 2px 10px; cursor: pointer;
+    }
+    #piw-confirm button.piw-yes {
+      background: var(--pi-accent, #7c3cff); color: #fff; border-color: transparent;
+    }
+    .piw-wbtn {
+      width: 42px; height: ${H}px; border: none; background: transparent;
+      color: inherit; cursor: pointer; display: flex; align-items: center;
+      justify-content: center; padding: 0; flex: none;
+    }
+    .piw-wbtn:hover { background: color-mix(in srgb, var(--pi-text) 10%, transparent); }
+    .piw-wbtn.piw-close:hover { background: #c42b1c; color: #fff; }
+    .piw-wbtn svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1; fill: none; }
+  `;
+  const BAR_HTML =
+    '<span class="piw-title">Pi Web<span class="piw-distro" id="piw-distro"></span></span>' +
+    '<button id="piw-ctl" title="basalt: выбор модели">' +
+      '<span id="piw-dot"></span><span id="piw-label">basalt…</span>' +
+      '<span style="opacity:.55">▾</span>' +
+    '</button>' +
+    '<span class="piw-spacer"></span>' +
+    '<span id="piw-confirm">Перезапустить basalt с <b id="piw-cname"></b>?' +
+      '<button class="piw-yes" id="piw-yes">Да</button>' +
+      '<button id="piw-no">Отмена</button></span>' +
+    '<button class="piw-wbtn" id="piw-min" title="Свернуть"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
+    '<button class="piw-wbtn" id="piw-max" title="Развернуть/восстановить"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>' +
+    '<button class="piw-wbtn piw-close" id="piw-close" title="Закрыть"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
+
+  let state = null;
+  let pendingPack = null;
+
+  const send = (m) => {
+    if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(m);
+  };
+  const fmtSpeed = (s) => (s == null ? "—" : s >= 100 ? s.toFixed(0) : s.toFixed(1));
+
+  // Everything DOM-side happens here: the initialization script runs at
+  // document-creation time, when head/body do not exist yet.
+  function boot() {
+    const css = document.createElement("style");
+    css.textContent = CSS;
+    document.head.appendChild(css);
+
+    const bar = document.createElement("div");
+    bar.id = "piw-bar";
+    bar.innerHTML = BAR_HTML;
+    const pop = document.createElement("div");
+    pop.id = "piw-pop";
+    document.body.appendChild(bar);
+    document.body.appendChild(pop);
+
+    const $ = (id) => document.getElementById(id);
+
+    function render() {
+      if (!state) return;
+      $("piw-distro").textContent = state.distro ? `(WSL: ${state.distro})` : "";
+      const dot = $("piw-dot");
+      const label = $("piw-label");
+      dot.className = "";
+      if (!state.running) {
+        label.textContent = "basalt · остановлен";
+      } else if (state.loading) {
+        label.textContent = "загрузка модели…";
+        dot.className = "load";
+      } else if (!state.loaded) {
+        label.textContent = "basalt · не загружен";
+      } else {
+        const name = state.model || "?";
+        label.textContent = name + " · decode: " + fmtSpeed(state.speed) + " tok/s";
+        dot.className = state.generating ? "gen" : "run";
+      }
+      pop.innerHTML = "";
+      for (const p of state.packs) {
+        const it = document.createElement("div");
+        it.className = "piw-item" + (p === state.cfg_pack ? " cur" : "");
+        it.textContent = p;
+        it.onclick = () => choose(p);
+        pop.appendChild(it);
+      }
+      if (!state.packs.length) {
+        const it = document.createElement("div");
+        it.className = "piw-item";
+        it.style.opacity = ".6";
+        it.textContent = "нет .basalt моделей";
+        pop.appendChild(it);
+      }
+    }
+
+    function choose(pack) {
+      pop.classList.remove("open");
+      if (!state) return;
+      if (state.running) {
+        pendingPack = pack;
+        $("piw-cname").textContent = pack;
+        $("piw-confirm").classList.add("show");
+      } else {
+        send("switch:" + pack);
+      }
+    }
+
+    $("piw-yes").onclick = () => {
+      $("piw-confirm").classList.remove("show");
+      if (pendingPack) send("switch:" + pendingPack);
+      pendingPack = null;
+    };
+    $("piw-no").onclick = () => {
+      $("piw-confirm").classList.remove("show");
+      pendingPack = null;
+    };
+    $("piw-ctl").onclick = (e) => {
+      e.stopPropagation();
+      pop.classList.toggle("open");
+    };
+    document.addEventListener("click", (e) => {
+      if (!pop.contains(e.target)) pop.classList.remove("open");
+    });
+    $("piw-min").onclick = () => send("min");
+    $("piw-max").onclick = () => send("max");
+    $("piw-close").onclick = () => send("close");
+
+    // Drag: left-press on the bar (not on controls) hands over to the
+    // native caption-move loop via the host.
+    bar.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest("#piw-ctl, .piw-wbtn, #piw-confirm")) return;
+      send("drag");
+    });
+
+    async function poll() {
+      try {
+        // WebView2 custom-scheme workaround: the host registers the filter as
+        // `http://piw.*`, so the page must fetch the http form; wry reverts
+        // the prefix before calling the native handler.
+        const r = await fetch("http://piw.localhost/state");
+        state = await r.json();
+        render();
+      } catch (e) {
+        /* host not ready yet */
+      }
+    }
+    poll();
+    setInterval(poll, 1000);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
+"##;
+
+#[allow(unsafe_code)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let url = resolve_url();
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
-        .with_title("PI WEB")
+        .with_title("Pi Web")
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
         .with_min_inner_size(LogicalSize::new(640.0, 480.0))
         .build(&event_loop)?;
 
-    // Blend the native title bar with the web theme (best effort). The page
-    // reports its own --pi-bg over IPC once loaded; start with the light
-    // palette so the bar never flashes the default gray.
     let hwnd_raw: isize = window
         .window_handle()
         .ok()
@@ -215,13 +595,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => None,
         })
         .unwrap_or(0);
-    apply_caption(hwnd_raw, "247,241,230");
+
+    // Strip the native caption but keep the resizable frame: DWM shadow,
+    // border-resize and Win11 rounding stay native; the HTML bar replaces
+    // the caption and blends with the page theme.
+    unsafe {
+        let style = win32::GetWindowLongPtrW(hwnd_raw, win32::GWL_STYLE) as usize;
+        win32::SetWindowLongPtrW(
+            hwnd_raw,
+            win32::GWL_STYLE,
+            (style & !win32::WS_CAPTION) as isize,
+        );
+        win32::SetWindowPos(
+            hwnd_raw,
+            0,
+            0,
+            0,
+            0,
+            0,
+            win32::SWP_NOMOVE
+                | win32::SWP_NOSIZE
+                | win32::SWP_NOZORDER
+                | win32::SWP_NOACTIVATE
+                | win32::SWP_FRAMECHANGED,
+        );
+    }
 
     let data_dir = user_data_dir();
     std::fs::create_dir_all(&data_dir)?;
     let mut web_context = wry::WebContext::new(Some(data_dir));
 
-    // Bring the backend up off the UI thread; the window is visible already.
+    // Bring the pi-web backend up off the UI thread; the window is visible
+    // already.
     let ready = Arc::new(AtomicBool::new(false));
     {
         let ready = Arc::clone(&ready);
@@ -231,6 +636,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ready.store(true, Ordering::SeqCst);
         });
     }
+
+    // Bar state: poller keeps it fresh, distro thread seeds the title, the
+    // `piw://` handler serves it to the page.
+    let state: Shared = Arc::new(Mutex::new(BarState::default()));
+    {
+        let s = Arc::clone(&state);
+        std::thread::spawn(move || poll_loop(s));
+    }
+    {
+        let s = Arc::clone(&state);
+        std::thread::spawn(move || fetch_distro(&s, hwnd_raw));
+    }
+    let switching = Arc::new(AtomicBool::new(false));
 
     let mut webview: Option<wry::WebView> = None;
     event_loop.run(move |event, _, control_flow| {
@@ -248,12 +666,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return;
         }
         if ready.load(Ordering::SeqCst) {
+            let state_proto = Arc::clone(&state);
+            let switching_cmd = Arc::clone(&switching);
             match wry::WebViewBuilder::new_with_web_context(&mut web_context)
                 .with_url(&url)
-                .with_initialization_script(THEME_SCRIPT)
+                .with_initialization_script(BAR_SCRIPT)
+                .with_custom_protocol("piw".to_string(), move |_id, _req| {
+                    let s = state_proto.lock().unwrap();
+                    let json = serde_json::json!({
+                        "distro": s.distro,
+                        "packs": s.packs,
+                        "cfg_pack": s.cfg_pack,
+                        "model": s.model,
+                        "loaded": s.loaded,
+                        "loading": s.loading,
+                        "running": s.running,
+                        "generating": s.generating,
+                        "speed": s.speed,
+                    });
+                    let body = serde_json::to_vec(&json).unwrap_or_else(|_| b"{}".to_vec());
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Cow::Owned(body))
+                        .expect("valid state response")
+                })
                 .with_ipc_handler(move |req| {
-                    if let Some(rgb) = req.body().strip_prefix("piweb-caption:") {
-                        apply_caption(hwnd_raw, rgb);
+                    let body = req.body();
+                    if body == "drag" {
+                        unsafe {
+                            win32::SendMessageW(
+                                hwnd_raw,
+                                win32::WM_NCLBUTTONDOWN,
+                                win32::HTCAPTION,
+                                0,
+                            );
+                        }
+                    } else if body == "min" {
+                        unsafe {
+                            win32::ShowWindow(hwnd_raw, win32::SW_MINIMIZE);
+                        };
+                    } else if body == "max" {
+                        let zoomed = unsafe { win32::IsZoomed(hwnd_raw) };
+                        unsafe {
+                            win32::ShowWindow(
+                                hwnd_raw,
+                                if zoomed != 0 {
+                                    win32::SW_RESTORE
+                                } else {
+                                    win32::SW_MAXIMIZE
+                                },
+                            );
+                        };
+                    } else if body == "close" {
+                        unsafe {
+                            win32::PostMessageW(hwnd_raw, win32::WM_CLOSE, 0, 0);
+                        };
+                    } else if let Some(pack) = body.strip_prefix("switch:") {
+                        let pack = pack.to_string();
+                        let sw = Arc::clone(&switching_cmd);
+                        std::thread::spawn(move || switch_model_thread(pack, sw));
                     }
                 })
                 .build(&window)

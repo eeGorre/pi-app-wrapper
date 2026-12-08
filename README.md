@@ -19,10 +19,23 @@ principle as Antigravity's desktop client.
   no-op, so repeated launches are safe.
 - WebView2 keeps a persistent profile in `%LOCALAPPDATA%\PiWebApp\UserData`
   (cache, localStorage, cookies survive restarts).
-- The native title bar is recolored via DWM to match the active pi-web theme
-  (`--pi-bg`): an injected script reports the color over wry IPC, and the
-  caption background plus light/dark glyphs follow it. The caption color
-  needs Windows 11 22H2+; older builds keep the default bar.
+- The window is **frameless**: the native caption is stripped at runtime
+  (keeping `WS_THICKFRAME`, so DWM shadow, border-resize and Win11 rounding
+  stay native) and replaced by an HTML title bar injected into the page.
+  The bar blends with the active pi-web theme (`--pi-bg` / `--pi-text`),
+  carries the window controls (minimize / maximize / close via Win32
+  messages) and is draggable (`WM_NCLBUTTONDOWN` + `HTCAPTION` trick).
+- The bar hosts a **basalt control**: a model picker over the `.basalt`
+  packs in the models directory, plus the running model name and live
+  decode speed. State is polled natively from basalt's `/health` and
+  `/metrics` and served to the page through a custom protocol; the page
+  must fetch the WebView2 workaround form `http://piw.localhost/state`
+  (wry registers the filter as `http://piw.*`, not `piw://*`).
+- Picking a model asks for confirmation, then kills the running engine
+  (`taskkill /IM basalt.exe /F /T`), rewrites `models[0].model` in the
+  serve config (timestamped `.bak-panel-*` backup) and relaunches
+  `basalt.exe serve --config … --python …` as a Windows process.
+  Paths override with `PIW_BASALT_HOME` / `PIW_BASALT_CONFIG`.
 
 ## Build (from WSL)
 
