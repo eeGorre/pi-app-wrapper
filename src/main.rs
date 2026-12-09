@@ -38,17 +38,6 @@ fn main() {
     };
     let state: Shared = Arc::new(std::sync::Mutex::new(state::BarState::default()));
     let switching = Arc::new(AtomicBool::new(false));
-    {
-        let s = Arc::clone(&state);
-        std::thread::spawn(move || poll_loop(s));
-    }
-    let hwnd: Hwnd = Arc::new(std::sync::Mutex::new(None));
-    {
-        let s = Arc::clone(&state);
-        let sw = switching.clone();
-        let h = Arc::clone(&hwnd);
-        std::thread::spawn(move || state_server(s, sw, h));
-    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -58,6 +47,18 @@ fn main() {
         .manage(switching.clone())
         .manage(hwnd.clone())
         .setup(move |app| {
+            // Spawned after the single-instance check: a duplicate launch
+            // must not even touch the state port.
+            {
+                let s = Arc::clone(&state);
+                let sw = switching.clone();
+                let h = Arc::clone(&hwnd);
+                std::thread::spawn(move || state_server(s, sw, h));
+            }
+            {
+                let s = Arc::clone(&state);
+                std::thread::spawn(move || poll_loop(s));
+            }
             let win_icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
             let win = tauri::WebviewWindowBuilder::new(
                 app,
