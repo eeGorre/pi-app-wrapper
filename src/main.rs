@@ -81,9 +81,33 @@ fn main() {
             .build()?;
 
             let icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
+            let open_item = tauri::menu::MenuItem::with_id(
+                app.handle(),
+                "open",
+                "Open Pi Harness",
+                true,
+                None::<&str>,
+            )?;
+            let quit_item = tauri::menu::MenuItem::with_id(
+                app.handle(),
+                "quit",
+                "Quit Pi Harness",
+                true,
+                None::<&str>,
+            )?;
+            let tray_menu =
+                tauri::menu::Menu::with_items(app.handle(), &[&open_item, &quit_item])?;
             tauri::tray::TrayIconBuilder::with_id("main-tray")
                 .icon(icon)
                 .tooltip("Pi Harness")
+                .menu(&tray_menu)
+                .menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_main(app),
+                    // Quit stops the harness only; the pi stack is independent.
+                    "quit" => std::process::exit(0),
+                    _ => {}
+                })
                 .on_tray_icon_event(|tray, event| {
                     if let tauri::tray::TrayIconEvent::DoubleClick { .. } = event {
                         show_main(tray.app_handle());
