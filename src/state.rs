@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use tauri::Manager;
+
 use crate::backend::{http_get, switch_model_thread, BASALT_PORT, basalt_config};
 
 pub const POLL_MS: u64 = 1000;
@@ -166,7 +168,12 @@ pub fn window_op(op: &str, hwnd: Hwnd) {
     }
 }
 
-pub fn state_server(state: Shared, switching: Arc<AtomicBool>, hwnd: Hwnd) {
+pub fn state_server(
+    state: Shared,
+    switching: Arc<AtomicBool>,
+    hwnd: Hwnd,
+    app: tauri::AppHandle,
+) {
     let Ok(listener) = TcpListener::bind(("127.0.0.1", STATE_PORT)) else {
         eprintln!("pi-web-app: cannot bind state port {STATE_PORT}");
         return;
@@ -178,6 +185,7 @@ pub fn state_server(state: Shared, switching: Arc<AtomicBool>, hwnd: Hwnd) {
         let state = Arc::clone(&state);
         let switching = Arc::clone(&switching);
         let hwnd = Arc::clone(&hwnd);
+        let app = app.clone();
         thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
             let mut buf = [0u8; 2048];
@@ -208,6 +216,15 @@ pub fn state_server(state: Shared, switching: Arc<AtomicBool>, hwnd: Hwnd) {
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/max") {
                 window_op("max", Arc::clone(&hwnd));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/hide") {
+                // Hide to tray: the tray icon appears only in this state.
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.hide();
+                }
+                if let Some(tray) = app.tray_by_id("main-tray") {
+                    let _ = tray.set_visible(true);
+                }
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else {
                 "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".to_string()

@@ -14,6 +14,11 @@ sleep 1
 # path, so overwriting the same file keeps stale icons; a new path misses.
 # The displayed name comes from the version resource (FileDescription),
 # not from the file name.
+for _ in $(seq 1 20); do
+  /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command \
+    'if (Get-Process "PiHarness","Pi Harness","pi-web-app","pi-harness" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }' && break
+  sleep 0.5
+done
 cp "$REL/pi-harness.exe" "$DEST/PiHarness.exe"
 cp "$REL/WebView2Loader.dll" "$DEST/WebView2Loader.dll"
 cd "$DEST" && setsid nohup "./PiHarness.exe" >/dev/null 2>&1 &

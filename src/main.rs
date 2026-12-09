@@ -54,7 +54,8 @@ fn main() {
                 let s = Arc::clone(&state);
                 let sw = switching.clone();
                 let h = Arc::clone(&hwnd);
-                std::thread::spawn(move || state_server(s, sw, h));
+                let ah = app.handle().clone();
+                std::thread::spawn(move || state_server(s, sw, h, ah));
             }
             {
                 let s = Arc::clone(&state);
@@ -89,6 +90,10 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            // The tray icon lives only while the window is hidden via close.
+            if let Some(tray) = app.tray_by_id("main-tray") {
+                let _ = tray.set_visible(false);
+            }
 
             // Icon watcher: taskbar and tray follow the basalt reachability,
             // the page swaps the bar logo on its own.
@@ -120,12 +125,16 @@ fn main() {
             *hwnd.lock().unwrap() = win.hwnd().ok().map(|h| h.0 as isize);
 
             let w = win.clone();
+            let ah = app.handle().clone();
             win.on_window_event(move |event| {
                 // Closing the harness hides it to the tray; the pi stack is
                 // independent and keeps running.
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
                     let _ = w.hide();
+                    if let Some(tray) = ah.tray_by_id("main-tray") {
+                        let _ = tray.set_visible(true);
+                    }
                 }
             });
 
@@ -141,6 +150,9 @@ fn main() {
 }
 
 fn show_main(app: &tauri::AppHandle) {
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_visible(false);
+    }
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();

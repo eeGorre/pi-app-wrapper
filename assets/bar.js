@@ -44,7 +44,7 @@
     #piw-confirm button.piw-yes { color: var(--pi-accent, #7c3cff); font-weight: 500; }
     .piw-wbtn {
       width: 46px; height: ${H}px; border: none; border-radius: 0;
-      background: transparent; color: inherit; cursor: pointer; display: flex;
+      background: transparent; color: inherit; cursor: default; display: flex;
       align-items: center; justify-content: center; padding: 0; flex: none;
       opacity: .8; margin: 0;
     }
@@ -79,7 +79,7 @@
     try {
       if (m === "max") await fetch("http://127.0.0.1:8505/max");
       else if (m === "min") await win("minimize");
-      else if (m === "hide") await win("hide");
+      else if (m === "hide") await fetch("http://127.0.0.1:8505/hide");
       else if (m === "dragstart") await win("start_dragging");
       else if (m.startsWith("switch:")) {
         await fetch("http://127.0.0.1:8505/switch?pack=" + encodeURIComponent(m.slice(7)));
