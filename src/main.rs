@@ -71,6 +71,10 @@ mod win32 {
     pub const SW_SHOW: i32 = 5;
     pub const WM_CLOSE: u32 = 0x0010;
     pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    pub const GW_CHILD: u32 = 5;
+    pub const GCLP_HBRBACKGROUND: i32 = -10;
+    pub const DWMWA_CAPTION_COLOR: u32 = 35;
+    pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     // Tray machinery
     pub const HWND_MESSAGE: isize = -3;
     pub const WM_APP_TRAY: u32 = 0x8001;
@@ -179,6 +183,8 @@ mod win32 {
         ) -> isize;
         pub fn GetModuleHandleW(name: *const u16) -> isize;
         pub fn GetWindowRect(hwnd: isize, rect: *mut RECT) -> i32;
+        pub fn GetClientRect(hwnd: isize, rect: *mut RECT) -> i32;
+        pub fn GetWindow(hwnd: isize, cmd: u32) -> isize;
         pub fn GetCursorPos(pt: *mut POINT) -> bool;
         pub fn CreatePopupMenu() -> isize;
         pub fn AppendMenuW(menu: isize, flags: u32, id: isize, text: *const u16) -> bool;
@@ -193,6 +199,14 @@ mod win32 {
             rect: *const (),
         ) -> i32;
         pub fn DestroyMenu(menu: isize) -> bool;
+        pub fn SetClassLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+        pub fn CreateSolidBrush(color: u32) -> isize;
+        pub fn DeleteObject(obj: isize) -> bool;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        pub fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const u32, size: u32) -> i32;
     }
 }
 
@@ -202,11 +216,68 @@ static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsiz
 static TRAY_NID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Whether the tray icon was successfully registered.
 static TRAY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Current window-class background brush, replaced on theme change.
+static CURRENT_BRUSH: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 fn wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     v.push(0);
     v
+}
+
+/// Paint the frameless window's top strip and DWM caption area with the
+/// theme background color so no contrasting band shows above the HTML bar.
+fn apply_caption(hwnd: isize, r: u8, g: u8, b: u8) {
+    let colorref = ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
+    let lum = (299 * r as u32 + 587 * g as u32 + 114 * b as u32) / 1000;
+    let dark = if lum < 128 { 1u32 } else { 0u32 };
+    #[allow(unsafe_code)]
+    unsafe {
+        win32::DwmSetWindowAttribute(hwnd, win32::DWMWA_CAPTION_COLOR, &colorref, 4);
+        win32::DwmSetWindowAttribute(hwnd, win32::DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, 4);
+    }
+    apply_bg(hwnd, r, g, b);
+}
+
+/// Repaint the window-class background brush with the theme color; covers
+/// the few-pixel strip above the webview that would otherwise show the
+/// default brush.
+fn apply_bg(hwnd: isize, r: u8, g: u8, b: u8) {
+    let colorref = ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
+    #[allow(unsafe_code)]
+    unsafe {
+        let new_brush = win32::CreateSolidBrush(colorref);
+        let old = CURRENT_BRUSH.swap(new_brush, Ordering::SeqCst);
+        win32::SetClassLongPtrW(hwnd, win32::GCLP_HBRBACKGROUND, new_brush);
+        if old != 0 {
+            win32::DeleteObject(old);
+        }
+    }
+}
+
+/// Pull the webview child over the WS_THICKFRAME resize border so the HTML
+/// bar touches the window's top edge: the child HWND is moved to (-8, -8) in
+/// parent client coordinates and made 8 px larger on each side.
+fn fix_child(hwnd: isize) {
+    #[allow(unsafe_code)]
+    unsafe {
+        let child = win32::GetWindow(hwnd, win32::GW_CHILD);
+        if child == 0 {
+            return;
+        }
+        let mut cr;
+        cr = std::mem::zeroed::<win32::RECT>();
+        win32::GetClientRect(hwnd, &mut cr);
+        win32::SetWindowPos(
+            child,
+            0,
+            -8,
+            -8,
+            (cr.R - cr.L) + 16,
+            (cr.B - cr.T) + 16,
+            win32::SWP_NOZORDER | win32::SWP_NOACTIVATE,
+        );
+    }
 }
 
 fn show_main() {
@@ -683,7 +754,9 @@ fn switch_model_thread(pack: String, switching: Arc<AtomicBool>) {
 /// `piw://` custom protocol; actions leave through wry IPC.
 const BAR_SCRIPT: &str = r##"
 (() => {
-  const H = 38;
+  // Bar height in physical pixels: divide by the page scale so the bar
+  // stays 38 device-independent pixels tall on scaled displays.
+  const H = Math.round(38 / (window.devicePixelRatio || 1));
   const LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAFfUlEQVR4nO1ZzW8bRRT/vdnZdeLETtLSQwE1ICFUhfbSHqAXQsSdA9KaUw/9A0DiUIkDwtkDEuJAqYqEypELUrYnBEJ8VGmQeukNUF1oRUFV1YBK2zQf/ljPvMfBdhLv2nFiO2kt9SeNZrWz82bevJnfe28WeIJHC4q/EIAwN6eAcI+m4ANXrwoFAe/RgI8X1i0gAiKC/Pz2qQOTT429ogyYhBMW6icMKUmlHLV4b/XWsTPnfxERIiLZiQzdeAhzvgJCuy+dOnpo38TXsLb/M46DGRgZAUc2BJDD7KwDwOxEhI6/GNVuGZXIsrBAkmekzzAqirRDVOxWgGo8+H6tXq7yCBQ5IqIAOLtZBFKvN+bRtQJhnXQyWq2ABQDt9ur3BQkLPIzsOJQCAQNBawkLjHnOEpjRi1n3EgkLPKhUJ+DsrQV62asbNNqwwJC3wixgIsIWjExgJmyLs51OH+yI+GNYV6BuAChT0UoMlNitJbspBdUwYPs1lGoVIr1McWtsWMD3gTDEuYljJp19FswW1GJgAdjxhtTkYuHMy0t/XDbKdRRs03ZzAAiTVMWOHt4/dm7Y0xlrrRD1n9k2FKjXF9OT0ZD3NIRty8FEIDqdxl/Z7I//vP/ud50GWP3w9MdQlBHb215vh4QnnrCGtEQQaR1KiACaNY6YpcxX+by+BOjXYu4/s7hIKwcPyt3bhSzR7nrzhAIGgAK1jSIEAINQhuKZIDDT+XkEwYyJfUMEyHnf3/WAaiC4fis8UeBRI3EGtg1FhHxe3cVdhXy+aSFyhQJhakru37ihADAgjBqBxQ8Wo5YVIJ+HuoqCyufbL2oQJKODrhUgpghBwAUgirc1KPm96clS6chbw3A9pVEFKDY3th48Fy6UCgJwgDAhqxO6VEAgtvLM8Xc+PUTpjBYxTSzkmSpF2pU3H97Jfh6t/olSaZSrtpa0Nsuxmkgv2WLx4mcnJk1Jq4rLrZmrDGRK+s5MsNA01o4VIIJjK2Xosf1nRzPjn6yzbcNpE0ACSWmX/iu+8ODVH749ev2bj+7D9wlh2OTa/akpHRYK9rcvT/gnDo1cN2VjACcZOwmJo4mu345eB3B5bs53crnQdqVATaBAaVeDvNb9RaBcD8xGjz8/GQFgXLiQ+Gxu9iVLuYLdn9HV4bTjGWbXUclwQwRQLsFzKaFc1ywkYiHWSMvClsUaIWauLN9XAAgffFCrN5UvfrqpAJBlIRgRZtiqEYkXy8JcFUlrTpyRHmiUACJqWYB6TaRTwwJAMDtbqzeVFw+ONp4BAoGkpUQAUIpotSzDwEbk3KMCewoSEYylnTWg+c5wMBQgCIhwr2hH4k2DoYCAIIJs3QKb0bUjE4Gl9jlb7VKMdnbL1hY1C1BxjdPxpq5pVA+POMpp010EykuhWl47YCqp3vOBugVSGuV4UzcKsHJTqnzv3+8h9lcCKSIS5k3GIBHleGQqxZW17M1S7d1WFwCd835SRCVDI0AzC+1YAREIuS6ksnb28uk3OqaUfQHVnRlqaeJmFurBE3vZ6fl5jb+h8VybvX4JWIhla63RIXGrb6Ehz6nEm3o4xGQXZmbMdH4eC6e2M8keUD/E5cim4k0DRaOtDvFgKAAIEaFYVWlggEOJTAqrwCCGEqiFEisVjALbo1EBkaDF1WL9J9xuXHZK/bI4IZuoZoLskCSCuXYK1Po0nkTWa2Gu9enjT0Bmh0BELNCOSjpuERCUwmoJQ4mJxl8cz59PKzcz5UCUsGvJVh0LYgeirEss1pJ2UsTVyu9XgpPLdRldWaSxLPNnpseHx81hxyg2nLi5AAC4Grh2K7p2Mriy3OjXzZiPHVpq6/tzHYOTMMwx+rQKAlA453cklFwu7NuYT9Av/A+7LYHoRkxLmAAAAABJRU5ErkJggg==";
   const CSS = `
     pi-web-app { top: ${H}px !important; height: calc(100dvh - ${H}px) !important; }
@@ -695,7 +768,6 @@ const BAR_SCRIPT: &str = r##"
       user-select: none; -webkit-user-select: none;
     }
     #piw-bar .piw-logo { width: 18px; height: 18px; flex: none; display: block; }
-    #piw-bar .piw-wsl { white-space: nowrap; opacity: .85; }
     #piw-bar .piw-spacer { flex: 1; }
     #piw-ctl {
       display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px;
@@ -704,24 +776,20 @@ const BAR_SCRIPT: &str = r##"
     }
     #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
     #piw-ctl.piw-muted { opacity: .55; }
-    #piw-dot { width: 6px; height: 6px; border-radius: 50%; background: #8a8a8a; flex: none; }
-    #piw-dot.run { background: #2ecc71; }
-    #piw-dot.gen { background: #3498db; }
-    #piw-dot.load { background: #f1c40f; }
     #piw-pop {
-      position: fixed; top: ${H + 6}px; left: 12px; min-width: 260px;
+      position: fixed; top: ${H + 6}px; left: 12px; min-width: 240px;
       z-index: 2147483647; background: var(--pi-surface, #fff);
-      border: 1px solid var(--pi-border, #bbb); border-radius: 8px; padding: 4px;
-      display: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); color: var(--pi-text, #111);
-      font: 13px system-ui, sans-serif;
+      border: none; border-radius: 10px; padding: 6px;
+      display: none; box-shadow: 0 12px 32px rgba(0,0,0,.18); color: var(--pi-text, #111);
+      font: 13.5px system-ui, sans-serif;
     }
     #piw-pop.open { display: block; }
     .piw-item {
-      padding: 8px 12px; border-radius: 6px; cursor: pointer;
+      padding: 9px 14px; border-radius: 7px; cursor: pointer;
       display: flex; gap: 8px; align-items: center; font: inherit;
     }
-    .piw-item:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
-    .piw-item.cur::after { content: "●"; margin-left: auto; font-size: 8px; opacity: .6; }
+    .piw-item:hover { background: color-mix(in srgb, var(--pi-text) 6%, transparent); }
+    .piw-item.cur { background: color-mix(in srgb, var(--pi-text) 6%, transparent); }
     #piw-confirm { display: none; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; }
     #piw-confirm.show { display: flex; }
     #piw-confirm button {
@@ -741,10 +809,8 @@ const BAR_SCRIPT: &str = r##"
   `;
   const BAR_HTML =
     '<img class="piw-logo" alt="" src="' + LOGO + '">' +
-    '<span class="piw-wsl" id="piw-wsl"></span>' +
     '<button id="piw-ctl" title="basalt: выбор модели">' +
-      '<span id="piw-dot"></span><span id="piw-label">basalt…</span>' +
-      '<span style="opacity:.5">▾</span>' +
+      '<span id="piw-label">basalt…</span>' +
     '</button>' +
     '<span class="piw-spacer"></span>' +
     '<span id="piw-confirm">Перезапустить basalt с <b id="piw-cname"></b>?' +
@@ -782,26 +848,22 @@ const BAR_SCRIPT: &str = r##"
 
     function render() {
       if (!state) return;
-      $("piw-wsl").textContent = state.distro ? `(WSL: ${state.distro})` : "";
-      const dot = $("piw-dot");
       const label = $("piw-label");
       const ctl = $("piw-ctl");
-      dot.className = "";
       ctl.classList.remove("piw-muted");
       if (!state.running) {
         label.textContent = "basalt · остановлен";
         ctl.classList.add("piw-muted");
       } else if (state.loading) {
         label.textContent = "загрузка модели…";
-        dot.className = "load";
       } else if (!state.loaded) {
         label.textContent = "basalt · не загружен";
         ctl.classList.add("piw-muted");
       } else {
         const name = state.model || "?";
         label.textContent = name + " · " + fmtSpeed(state.speed) + " tok/s";
-        dot.className = state.generating ? "gen" : "run";
       }
+      sendThemeCaption();
       const key = state.packs.join("|") + "#" + (state.cfg_pack || "");
       if (key !== packsKey) {
         packsKey = key;
@@ -823,6 +885,29 @@ const BAR_SCRIPT: &str = r##"
       }
       for (const it of pop.children) {
         it.classList.toggle("cur", it.textContent === state.cfg_pack);
+      }
+    }
+
+    // Report the theme background to the host: it paints the frameless
+    // window's top strip and DWM caption color with it so no contrasting
+    // band shows above the bar.
+    let lastCaption = "";
+    function sendThemeCaption() {
+      let bg = "";
+      try {
+        bg = getComputedStyle(document.documentElement).getPropertyValue("--pi-bg").trim();
+        if (!bg) bg = getComputedStyle(document.body).getPropertyValue("--pi-bg").trim();
+      } catch (e) {}
+      const m = bg.match(/^#([0-9a-f]{6}|[0-9a-f]{3})$/i);
+      if (!m) return;
+      const hex = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
+      const rgb =
+        parseInt(hex.slice(0, 2), 16) + "," +
+        parseInt(hex.slice(2, 4), 16) + "," +
+        parseInt(hex.slice(4, 6), 16);
+      if (rgb !== lastCaption) {
+        lastCaption = rgb;
+        send("caption:" + rgb);
       }
     }
 
@@ -881,6 +966,7 @@ const BAR_SCRIPT: &str = r##"
       }
     }
     poll();
+    sendThemeCaption();
     setInterval(poll, 1000);
   }
 
@@ -940,6 +1026,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Tray icon: the close button parks the window here.
     init_tray(hwnd_raw);
 
+    // Theme-colored top strip until the page reports the real theme.
+    apply_caption(hwnd_raw, 247, 241, 230);
+
     let data_dir = user_data_dir();
     std::fs::create_dir_all(&data_dir)?;
     let mut web_context = wry::WebContext::new(Some(data_dir));
@@ -977,6 +1066,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } if window_id == window.id() => *control_flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Resized(_),
+                ..
+            } if window_id == window.id() => {
+                fix_child(hwnd_raw);
+            }
             _ => {}
         }
 
@@ -1048,6 +1144,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 win32::PostMessageW(hwnd_raw, win32::WM_CLOSE, 0, 0);
                             };
                         }
+                    } else if let Some(rest) = body.strip_prefix("caption:") {
+                        let mut it = rest.split(',').map(|s| s.trim().parse::<u8>().ok());
+                        if let (Some(Some(r)), Some(Some(g)), Some(Some(b))) =
+                            (it.next(), it.next(), it.next())
+                        {
+                            apply_caption(hwnd_raw, r, g, b);
+                        }
                     } else if let Some(pack) = body.strip_prefix("switch:") {
                         let pack = pack.to_string();
                         let sw = Arc::clone(&switching_cmd);
@@ -1057,6 +1160,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .build(&window)
             {
                 Ok(wv) => {
+                    fix_child(hwnd_raw);
                     webview = Some(wv);
                     *control_flow = ControlFlow::Wait;
                 }
