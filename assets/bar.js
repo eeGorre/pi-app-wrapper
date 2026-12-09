@@ -35,21 +35,21 @@
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
     #piw-menu {
-      display: none; position: absolute; left: 50%; top: calc(100% + 4px);
-      transform: translateX(-50%); min-width: 190px; padding: 6px;
-      background: var(--pi-bg-overlay, #fff); color: var(--pi-text, #15131b);
-      border: 1px solid var(--pi-border, rgba(0, 0, 0, .08));
-      border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .14);
+      display: none; position: absolute; left: 50%; top: calc(100% + 6px);
+      transform: translateX(-50%); min-width: 220px; padding: 6px;
+      background: #fff; color: #202124;
+      border-radius: 10px;
+      box-shadow: 0 6px 24px rgba(60, 64, 67, .18), 0 1px 3px rgba(60, 64, 67, .12);
       z-index: 1;
     }
     #piw-menu.show { display: block; }
     #piw-menu button {
       display: block; width: 100%; text-align: left;
-      font: 13px/1.4 var(--pi-font, system-ui, sans-serif);
-      color: inherit; background: transparent; border: none; border-radius: 6px;
-      padding: 7px 12px; cursor: pointer;
+      font: 400 14px/1.45 var(--pi-font, system-ui, sans-serif);
+      color: #202124; background: transparent; border: none; border-radius: 8px;
+      padding: 9px 14px; cursor: pointer; white-space: nowrap;
     }
-    #piw-menu button:hover { background: color-mix(in srgb, var(--pi-text) 6%, transparent); }
+    #piw-menu button:hover { background: #f1f3f4; }
     .piw-wbtn {
       width: 46px; height: ${H}px; border: none; border-radius: 0;
       background: transparent; color: inherit; cursor: default; display: flex;
