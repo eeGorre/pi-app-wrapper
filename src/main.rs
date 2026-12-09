@@ -52,6 +52,7 @@ fn main() {
     tauri::Builder::default()
         .manage(state)
         .manage(switching.clone())
+        .manage(hwnd.clone())
         .setup(move |app| {
             let win_icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
             let win = tauri::WebviewWindowBuilder::new(
