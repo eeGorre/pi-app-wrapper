@@ -59,6 +59,8 @@ const POLL_MS: u64 = 1500;
 mod win32 {
     pub const GWL_STYLE: i32 = -16;
     pub const WS_CAPTION: usize = 0x00C0_0000;
+    pub const WS_THICKFRAME: usize = 0x0004_0000;
+    pub const WS_POPUP: usize = 0x8000_0000;
     pub const SWP_NOSIZE: u32 = 0x0001;
     pub const SWP_NOMOVE: u32 = 0x0002;
     pub const SWP_NOZORDER: u32 = 0x0004;
@@ -72,6 +74,8 @@ mod win32 {
     pub const WM_CLOSE: u32 = 0x0010;
     pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     pub const GW_CHILD: u32 = 5;
+    pub const GWLP_WNDPROC: i32 = -4;
+    pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     pub const GCLP_HBRBACKGROUND: i32 = -10;
     pub const DWMWA_CAPTION_COLOR: u32 = 35;
     pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
@@ -183,8 +187,8 @@ mod win32 {
         ) -> isize;
         pub fn GetModuleHandleW(name: *const u16) -> isize;
         pub fn GetWindowRect(hwnd: isize, rect: *mut RECT) -> i32;
-        pub fn GetClientRect(hwnd: isize, rect: *mut RECT) -> i32;
         pub fn GetWindow(hwnd: isize, cmd: u32) -> isize;
+        pub fn SendMessageW(hwnd: isize, msg: u32, wp: isize, lp: isize) -> isize;
         pub fn GetCursorPos(pt: *mut POINT) -> bool;
         pub fn CreatePopupMenu() -> isize;
         pub fn AppendMenuW(menu: isize, flags: u32, id: isize, text: *const u16) -> bool;
@@ -255,27 +259,102 @@ fn apply_bg(hwnd: isize, r: u8, g: u8, b: u8) {
     }
 }
 
-/// Pull the webview child over the WS_THICKFRAME resize border so the HTML
-/// bar touches the window's top edge: the child HWND is moved to (-8, -8) in
-/// parent client coordinates and made 8 px larger on each side.
-fn fix_child(hwnd: isize) {
+/// Edge hit-testing for the borderless window: the WebView2 child covers
+/// the whole client area, so the parent never sees WM_NCHITTEST over it.
+/// Subclassing the child lets edge zones report resize hit codes; those
+/// are forwarded to the parent, whose DefWindowProc runs the sizing loop.
+static CHILD_ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+const WM_NCHITTEST: u32 = 0x0084;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const HTLEFT: isize = 10;
+const HTRIGHT: isize = 11;
+const HTTOP: isize = 12;
+const HTTOPLEFT: isize = 13;
+const HTTOPRIGHT: isize = 14;
+const HTBOTTOM: isize = 15;
+const HTBOTTOMLEFT: isize = 16;
+const HTBOTTOMRIGHT: isize = 17;
+const RESIZE_EDGE: i32 = 8;
+
+fn edge_hit(hwnd: isize, lp: isize) -> isize {
+    let x = (lp & 0xFFFF) as i16 as i32;
+    let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
+    let mut wr;
+    #[allow(unsafe_code)]
+    unsafe {
+        wr = std::mem::zeroed::<win32::RECT>();
+        win32::GetWindowRect(hwnd, &mut wr);
+    }
+    let left = x - wr.L < RESIZE_EDGE;
+    let right = wr.R - x < RESIZE_EDGE;
+    let top = y - wr.T < RESIZE_EDGE;
+    let bottom = wr.B - y < RESIZE_EDGE;
+    if top && left {
+        HTTOPLEFT
+    } else if top && right {
+        HTTOPRIGHT
+    } else if bottom && left {
+        HTBOTTOMLEFT
+    } else if bottom && right {
+        HTBOTTOMRIGHT
+    } else if top {
+        HTTOP
+    } else if bottom {
+        HTBOTTOM
+    } else if left {
+        HTLEFT
+    } else if right {
+        HTRIGHT
+    } else {
+        0
+    }
+}
+
+extern "system" fn child_wndproc(hwnd: isize, msg: u32, wp: isize, lp: isize) -> isize {
+    if msg == WM_NCHITTEST {
+        let code = edge_hit(hwnd, lp);
+        if code != 0 {
+            return code;
+        }
+    } else if msg == WM_NCLBUTTONDOWN && (HTLEFT..=HTBOTTOMRIGHT).contains(&wp) {
+        let parent = MAIN_HWND.load(Ordering::SeqCst);
+        if parent != 0 {
+            #[allow(unsafe_code)]
+            unsafe {
+                win32::SendMessageW(parent, WM_NCLBUTTONDOWN, wp, lp);
+            }
+            return 0;
+        }
+    }
+    #[allow(unsafe_code)]
+    let orig = CHILD_ORIG_WNDPROC.load(Ordering::SeqCst);
+    if orig == 0 {
+        return 0;
+    }
+    #[allow(unsafe_code)]
+    unsafe {
+        let f: unsafe extern "system" fn(isize, u32, isize, isize) -> isize =
+            std::mem::transmute(orig);
+        f(hwnd, msg, wp, lp)
+    }
+}
+
+/// Subclass the WebView2 child once it exists so edge zones resize the
+/// borderless window.
+fn install_child_subclass(hwnd: isize) {
     #[allow(unsafe_code)]
     unsafe {
         let child = win32::GetWindow(hwnd, win32::GW_CHILD);
         if child == 0 {
             return;
         }
-        let mut cr;
-        cr = std::mem::zeroed::<win32::RECT>();
-        win32::GetClientRect(hwnd, &mut cr);
-        win32::SetWindowPos(
+        let orig = win32::GetWindowLongPtrW(child, win32::GWLP_WNDPROC);
+        CHILD_ORIG_WNDPROC.store(orig, Ordering::SeqCst);
+        win32::SetWindowLongPtrW(
             child,
-            0,
-            -8,
-            -8,
-            (cr.R - cr.L) + 16,
-            (cr.B - cr.T) + 16,
-            win32::SWP_NOZORDER | win32::SWP_NOACTIVATE,
+            win32::GWLP_WNDPROC,
+            child_wndproc as *const () as isize,
         );
     }
 }
@@ -984,6 +1063,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
+        .with_decorations(false)
         .with_title("Pi Web")
         .with_inner_size(LogicalSize::new(1280.0, 800.0))
         .with_min_inner_size(LogicalSize::new(640.0, 480.0))
@@ -998,15 +1078,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap_or(0);
 
-    // Strip the native caption but keep the resizable frame: DWM shadow,
-    // border-resize and Win11 rounding stay native; the HTML bar replaces
-    // the caption and blends with the page theme.
+    // tao leaves WS_THICKFRAME in the creation style even for undecorated
+    // windows; strip it (and the caption) here so the client area covers the
+    // whole window and the WebView2 child sits flush with every edge.
+    #[allow(unsafe_code)]
     unsafe {
         let style = win32::GetWindowLongPtrW(hwnd_raw, win32::GWL_STYLE) as usize;
         win32::SetWindowLongPtrW(
             hwnd_raw,
             win32::GWL_STYLE,
-            (style & !win32::WS_CAPTION) as isize,
+            ((style & !(win32::WS_CAPTION | win32::WS_THICKFRAME)) | win32::WS_POPUP) as isize,
         );
         win32::SetWindowPos(
             hwnd_raw,
@@ -1021,6 +1102,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 | win32::SWP_NOACTIVATE
                 | win32::SWP_FRAMECHANGED,
         );
+    }
+
+    // Win11 rounding for the borderless window.
+    {
+        let round: u32 = 2; // DWMWCP_ROUND
+        #[allow(unsafe_code)]
+        unsafe {
+            win32::DwmSetWindowAttribute(hwnd_raw, win32::DWMWA_WINDOW_CORNER_PREFERENCE, &round, 4);
+        }
     }
 
     // Tray icon: the close button parks the window here.
@@ -1066,13 +1156,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } if window_id == window.id() => *control_flow = ControlFlow::Exit,
-            Event::WindowEvent {
-                window_id,
-                event: WindowEvent::Resized(_),
-                ..
-            } if window_id == window.id() => {
-                fix_child(hwnd_raw);
-            }
             _ => {}
         }
 
@@ -1160,7 +1243,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .build(&window)
             {
                 Ok(wv) => {
-                    fix_child(hwnd_raw);
+                    install_child_subclass(hwnd_raw);
                     webview = Some(wv);
                     *control_flow = ControlFlow::Wait;
                 }
