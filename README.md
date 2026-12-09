@@ -17,6 +17,9 @@ harness never stops either of them.
 - **[pi-web](https://github.com/jmfederico/pi-web)** UI (`@jmfederico/pi-web`)
   served from WSL at `ui_url` (default `http://127.0.0.1:8504`). WSL2 mirrored
   networking makes the WSL loopback reachable from Windows.
+- **[pi](https://github.com/earendil-works/pi)** agent runtime — sessions,
+  subagents and tools; the pi harness perks come from it. The pi-web UI above
+  is its surface, and the WSL session daemon runs it in the background.
 - **[basalt](https://github.com/jesdga95/basalt)** engine: a Windows console
   process that serves the model on `basalt_port` (default `8080`). It is
   launched headless — no console window, no terminal tab — with stdout/stderr
