@@ -10,7 +10,7 @@ mkdir -p "$DEST"
 /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command \
   'Get-Process "Pi Harness" -ErrorAction SilentlyContinue | Stop-Process -Force' || true
 sleep 1
-cp "$REL/Pi Harness.exe" "$DEST/Pi Harness.exe"
+cp "$REL/pi-harness.exe" "$DEST/Pi Harness.exe"
 cp "$REL/WebView2Loader.dll" "$DEST/WebView2Loader.dll"
 cd "$DEST" && setsid nohup "./Pi Harness.exe" >/dev/null 2>&1 &
 sleep 6
