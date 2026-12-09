@@ -187,11 +187,35 @@
     // Drag: the bar background hands the press to Windows' modal move loop
     // through the tauri window plugin, so the composited surface travels
     // with the frame at system cadence.
+    // Drag is gated on movement: a press that never moves stays a click (so
+    // double click reaches the page), while a real drag hands over to the
+    // system modal move loop as soon as the pointer leaves the threshold.
+    // The loop is entered at the current pointer position, so the window
+    // does not jump.
+    let dragPending = null;
+    const dragMove = (e) => {
+      if (!dragPending) return;
+      const dx = e.clientX - dragPending.x;
+      const dy = e.clientY - dragPending.y;
+      if (dx * dx + dy * dy > 25) {
+        dragPending = null;
+        window.removeEventListener("mousemove", dragMove, true);
+        window.removeEventListener("mouseup", dragEnd, true);
+        host("dragstart");
+      }
+    };
+    const dragEnd = () => {
+      dragPending = null;
+      window.removeEventListener("mousemove", dragMove, true);
+      window.removeEventListener("mouseup", dragEnd, true);
+    };
     bar.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       if (e.target.closest("#piw-ctl, .piw-wbtn, #piw-confirm")) return;
       e.preventDefault();
-      host("dragstart");
+      dragPending = { x: e.clientX, y: e.clientY };
+      window.addEventListener("mousemove", dragMove, true);
+      window.addEventListener("mouseup", dragEnd, true);
     });
 
     // Double click on empty bar space toggles maximize/restore, like the
