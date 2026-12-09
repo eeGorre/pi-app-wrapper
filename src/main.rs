@@ -480,13 +480,18 @@ const BAR_SCRIPT: &str = r##"
       const ctl = $("piw-ctl");
       const chat = findChatTab(document, 0);
       if (!chat) {
-        ctl.style.marginLeft = "30px";
+        if (!ctl.style.marginLeft) ctl.style.marginLeft = "30px";
         return;
       }
-      const delta = chat.getBoundingClientRect().left - ctl.getBoundingClientRect().left;
+      // Base = pill position without the current margin, so retries never
+      // measure a layout they themselves caused.
+      const base =
+        ctl.getBoundingClientRect().left - parseFloat(ctl.style.marginLeft || "0");
+      const delta = chat.getBoundingClientRect().left - base;
       ctl.style.marginLeft = Math.max(0, delta) + "px";
+
     }
-    alignPill();
+    for (const t of [0, 500, 1500, 3000]) setTimeout(alignPill, t);
     window.addEventListener("resize", alignPill);
 
     // Click on the model zone cycles to the next pack; the confirm strip
