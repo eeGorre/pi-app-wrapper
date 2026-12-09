@@ -132,7 +132,53 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn state_server(state: Shared, switching: Arc<AtomicBool>) {
+#[allow(unsafe_code)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn ShowWindow(hwnd: isize, cmd: u32) -> i32;
+    fn IsIconic(hwnd: isize) -> i32;
+    fn IsZoomed(hwnd: isize) -> i32;
+}
+const SW_HIDE: u32 = 0;
+const SW_SHOW: u32 = 5;
+const SW_MINIMIZE: u32 = 6;
+const SW_RESTORE: u32 = 9;
+const SW_MAXIMIZE: u32 = 3;
+
+/// Window handle for direct Win32 window ops. The tauri window plugin paths
+/// showed a multi-second delay applying the size change; ShowWindow from a
+/// plain thread is what the native caption does.
+pub type Hwnd = Arc<Mutex<Option<isize>>>;
+
+#[allow(unsafe_code)]
+pub fn window_op(op: &str, hwnd: Hwnd) {
+    let hwnd = *hwnd.lock().unwrap();
+    let Some(hwnd) = hwnd else { return };
+    unsafe {
+        match op {
+            "min" => {
+                ShowWindow(hwnd, SW_MINIMIZE);
+            }
+            "hide" => {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            "show" => {
+                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+            }
+            _ => {
+                // toggle maximize/restore
+                let cmd = if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 {
+                    SW_RESTORE
+                } else {
+                    SW_MAXIMIZE
+                };
+                ShowWindow(hwnd, cmd);
+            }
+        }
+    }
+}
+
+pub fn state_server(state: Shared, switching: Arc<AtomicBool>, hwnd: Hwnd) {
     let Ok(listener) = TcpListener::bind(("127.0.0.1", STATE_PORT)) else {
         eprintln!("pi-web-app: cannot bind state port {STATE_PORT}");
         return;
@@ -143,6 +189,7 @@ pub fn state_server(state: Shared, switching: Arc<AtomicBool>) {
         };
         let state = Arc::clone(&state);
         let switching = Arc::clone(&switching);
+        let hwnd = Arc::clone(&hwnd);
         thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
             let mut buf = [0u8; 2048];
@@ -170,6 +217,18 @@ pub fn state_server(state: Shared, switching: Arc<AtomicBool>) {
                 if !pack.is_empty() {
                     thread::spawn(move || switch_model_thread(pack, switching));
                 }
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/max") {
+                window_op("max", Arc::clone(&hwnd));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/min") {
+                window_op("min", Arc::clone(&hwnd));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/hide") {
+                window_op("hide", Arc::clone(&hwnd));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/show") {
+                window_op("show", Arc::clone(&hwnd));
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else {
                 "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".to_string()

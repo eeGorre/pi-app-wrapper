@@ -77,9 +77,10 @@
     internals().invoke("plugin:window|" + cmd, Object.assign({ label: "main" }, args || {}));
   const host = async (m) => {
     try {
-      if (m === "min") await win("minimize");
-      else if (m === "max") await win("toggle_maximize");
-      else if (m === "hide") await win("hide");
+      if (m === "max") await fetch("http://127.0.0.1:8505/max");
+      else if (m === "min") await fetch("http://127.0.0.1:8505/min");
+      else if (m === "hide") await fetch("http://127.0.0.1:8505/hide");
+      else if (m === "show") await fetch("http://127.0.0.1:8505/show");
       else if (m === "dragstart") await win("start_dragging");
       else if (m.startsWith("switch:")) {
         await fetch("http://127.0.0.1:8505/switch?pack=" + encodeURIComponent(m.slice(7)));

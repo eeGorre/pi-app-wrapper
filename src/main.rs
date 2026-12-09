@@ -16,7 +16,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 use backend::{ensure_backend, resolve_url, DEFAULT_URL};
-use state::{Shared, poll_loop, state_server};
+use state::{Hwnd, Shared, poll_loop, state_server};
 
 /// Bar/taskbar/tray icon pair: color when the model is reachable,
 /// monochrome otherwise.
@@ -41,10 +41,12 @@ fn main() {
         let s = Arc::clone(&state);
         std::thread::spawn(move || poll_loop(s));
     }
+    let hwnd: Hwnd = Arc::new(std::sync::Mutex::new(None));
     {
         let s = Arc::clone(&state);
         let sw = switching.clone();
-        std::thread::spawn(move || state_server(s, sw));
+        let h = Arc::clone(&hwnd);
+        std::thread::spawn(move || state_server(s, sw, h));
     }
 
     tauri::Builder::default()
@@ -108,11 +110,13 @@ fn main() {
                 }
             });
 
-            let w = win.clone();
+            *hwnd.lock().unwrap() = win.hwnd().ok().map(|h| h.0 as isize);
+
+            let h = Arc::clone(&hwnd);
             win.on_window_event(move |event| {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = w.hide();
+                    state::window_op("hide", Arc::clone(&h));
                 }
             });
 
@@ -128,9 +132,9 @@ fn main() {
 }
 
 fn show_main(app: &tauri::AppHandle) {
+    let h: Hwnd = app.state::<Hwnd>().inner().clone();
+    state::window_op("show", h);
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.unminimize();
-        let _ = win.show();
         let _ = win.set_focus();
     }
 }
