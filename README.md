@@ -10,6 +10,15 @@ The shell is a wrapper, not a host: the pi stack (pi-web server and session
 daemon) runs independently inside WSL, and the basalt engine runs as a plain
 Windows process. Closing or quitting the harness never stops either of them.
 
+## Original projects
+
+- [pi-web](https://github.com/jmfederico/pi-web) — the agent UI this window
+  renders (npm package `@jmfederico/pi-web`).
+- [basalt](https://github.com/jesdga95/basalt) — the local LLM engine the bar
+  monitors and controls.
+- [Tauri](https://tauri.app) — the native window framework the shell is built
+  on; WebView2 comes with Windows/Edge.
+
 ## What it is made of
 
 - **pi-web UI** (`@jmfederico/pi-web`) served from WSL at `ui_url`
