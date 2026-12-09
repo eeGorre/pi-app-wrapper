@@ -455,6 +455,40 @@ const BAR_SCRIPT: &str = r##"
       label.querySelector(".piw-speed").textContent = " · " + speed;
     }
 
+    // Align the pill's left edge with the pi-web header's Chat tab border:
+    // measure once (boot + resize) through open shadow roots; fall back to a
+    // fixed offset when the tab cannot be found.
+    function findChatTab(root, depth) {
+      if (depth > 6) return null;
+      let found = null;
+      const walk = (el) => {
+        if (found) return;
+        for (const child of el.children || []) {
+          const txt = (child.textContent || "").trim();
+          if (txt === "Chat" && child.getBoundingClientRect().height > 0) {
+            found = child;
+            return;
+          }
+          if (child.shadowRoot) walk(child.shadowRoot);
+          if (!found) walk(child);
+        }
+      };
+      walk(root);
+      return found;
+    }
+    function alignPill() {
+      const ctl = $("piw-ctl");
+      const chat = findChatTab(document, 0);
+      if (!chat) {
+        ctl.style.marginLeft = "30px";
+        return;
+      }
+      const delta = chat.getBoundingClientRect().left - ctl.getBoundingClientRect().left;
+      ctl.style.marginLeft = Math.max(0, delta) + "px";
+    }
+    alignPill();
+    window.addEventListener("resize", alignPill);
+
     // Click on the model zone cycles to the next pack; the confirm strip
     // (inside the bar) guards a running engine.
     function nextPack() {
