@@ -59,8 +59,6 @@ const POLL_MS: u64 = 1500;
 mod win32 {
     pub const GWL_STYLE: i32 = -16;
     pub const WS_CAPTION: usize = 0x00C0_0000;
-    pub const WS_THICKFRAME: usize = 0x0004_0000;
-    pub const WS_POPUP: usize = 0x8000_0000;
     pub const SWP_NOSIZE: u32 = 0x0001;
     pub const SWP_NOMOVE: u32 = 0x0002;
     pub const SWP_NOZORDER: u32 = 0x0004;
@@ -159,7 +157,6 @@ mod win32 {
         pub fn IsZoomed(hwnd: isize) -> i32;
         pub fn IsIconic(hwnd: isize) -> i32;
         pub fn PostMessageW(hwnd: isize, msg: u32, wparam: isize, lparam: isize) -> i32;
-        pub fn SetWindowTextW(hwnd: isize, text: *const u16) -> i32;
         pub fn RegisterClassW(cls: *const WNDCLASSW) -> u16;
         pub fn CreateWindowExW(
             ex: u32,
@@ -188,6 +185,8 @@ mod win32 {
         pub fn GetModuleHandleW(name: *const u16) -> isize;
         pub fn GetWindowRect(hwnd: isize, rect: *mut RECT) -> i32;
         pub fn GetWindow(hwnd: isize, cmd: u32) -> isize;
+        pub fn GetClientRect(hwnd: isize, rect: *mut RECT) -> i32;
+        pub fn ClientToScreen(hwnd: isize, point: *mut POINT) -> bool;
         pub fn SendMessageW(hwnd: isize, msg: u32, wp: isize, lp: isize) -> isize;
         pub fn GetCursorPos(pt: *mut POINT) -> bool;
         pub fn CreatePopupMenu() -> isize;
@@ -340,9 +339,43 @@ extern "system" fn child_wndproc(hwnd: isize, msg: u32, wp: isize, lp: isize) ->
     }
 }
 
+/// Stretch the WebView2 child over the whole window rect: the DWM inset
+/// between window rect and client rect is part of the window surface and
+/// shows whatever is behind the window, so the content must cover it. The
+/// per-side border widths are measured, not guessed.
+fn position_child(hwnd: isize) {
+    #[allow(unsafe_code)]
+    unsafe {
+        let child = win32::GetWindow(hwnd, win32::GW_CHILD);
+        if child == 0 {
+            return;
+        }
+        let mut wr = std::mem::zeroed::<win32::RECT>();
+        let mut cr = std::mem::zeroed::<win32::RECT>();
+        win32::GetWindowRect(hwnd, &mut wr);
+        win32::GetClientRect(hwnd, &mut cr);
+        let mut origin = std::mem::zeroed::<win32::POINT>();
+        win32::ClientToScreen(hwnd, &mut origin);
+        let left = origin.x - wr.L;
+        let top = origin.y - wr.T;
+        let right = wr.R - (origin.x + cr.R);
+        let bottom = wr.B - (origin.y + cr.B);
+        win32::SetWindowPos(
+            child,
+            0,
+            -left,
+            -top,
+            (cr.R - cr.L) + left + right,
+            (cr.B - cr.T) + top + bottom,
+            win32::SWP_NOZORDER | win32::SWP_NOACTIVATE,
+        );
+    }
+}
+
 /// Subclass the WebView2 child once it exists so edge zones resize the
 /// borderless window.
 fn install_child_subclass(hwnd: isize) {
+    position_child(hwnd);
     #[allow(unsafe_code)]
     unsafe {
         let child = win32::GetWindow(hwnd, win32::GW_CHILD);
@@ -543,7 +576,6 @@ fn init_tray(tao_hwnd: isize) {
 /// State shared between the poller threads and the `piw://` protocol handler.
 #[derive(Default, Clone)]
 struct BarState {
-    distro: String,
     packs: Vec<String>,
     cfg_pack: Option<String>,
     model: String,
@@ -723,31 +755,6 @@ fn poll_loop(state: Shared) {
             }
         }
         std::thread::sleep(Duration::from_millis(POLL_MS));
-    }
-}
-
-/// One-shot distro detection for the title; also updates the native window
-/// text (Alt-Tab / taskbar tooltip) to match the bar.
-fn fetch_distro(state: &Shared, hwnd: isize) {
-    let mut cmd = Command::new("wsl.exe");
-    cmd.args(["-e", "sh", "-c", "echo $WSL_DISTRO_NAME"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(win32::CREATE_NO_WINDOW);
-    }
-    if let Ok(out) = cmd.output() {
-        let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        state.lock().unwrap().distro = name.clone();
-        #[allow(unsafe_code)]
-        unsafe {
-            let mut wide: Vec<u16> = format!("Pi Web (WSL: {name})").encode_utf16().collect();
-            wide.push(0);
-            win32::SetWindowTextW(hwnd, wide.as_ptr());
-        }
     }
 }
 
@@ -1079,15 +1086,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(0);
 
     // tao leaves WS_THICKFRAME in the creation style even for undecorated
-    // windows; strip it (and the caption) here so the client area covers the
-    // whole window and the WebView2 child sits flush with every edge.
+    // windows; the caption bit is stripped here. The frame stays: its shadow
+    // and Win11 rounding are native, and the transparent DWM inset it adds
+    // is part of the window surface, so the webview child is stretched over
+    // the whole window rect in position_child().
     #[allow(unsafe_code)]
     unsafe {
         let style = win32::GetWindowLongPtrW(hwnd_raw, win32::GWL_STYLE) as usize;
         win32::SetWindowLongPtrW(
             hwnd_raw,
             win32::GWL_STYLE,
-            ((style & !(win32::WS_CAPTION | win32::WS_THICKFRAME)) | win32::WS_POPUP) as isize,
+            (style & !win32::WS_CAPTION) as isize,
         );
         win32::SetWindowPos(
             hwnd_raw,
@@ -1135,16 +1144,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Bar state: poller keeps it fresh, distro thread seeds the title, the
-    // `piw://` handler serves it to the page.
+    // Bar state: poller keeps it fresh, the `piw://` handler serves it to
+    // the page.
     let state: Shared = Arc::new(Mutex::new(BarState::default()));
     {
         let s = Arc::clone(&state);
         std::thread::spawn(move || poll_loop(s));
-    }
-    {
-        let s = Arc::clone(&state);
-        std::thread::spawn(move || fetch_distro(&s, hwnd_raw));
     }
     let switching = Arc::new(AtomicBool::new(false));
 
@@ -1156,6 +1161,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } if window_id == window.id() => *control_flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::Resized(_),
+                ..
+            } if window_id == window.id() => {
+                position_child(hwnd_raw);
+            }
             _ => {}
         }
 
@@ -1172,7 +1184,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .with_custom_protocol("piw".to_string(), move |_id, _req| {
                     let s = state_proto.lock().unwrap();
                     let json = serde_json::json!({
-                        "distro": s.distro,
                         "packs": s.packs,
                         "cfg_pack": s.cfg_pack,
                         "model": s.model,
