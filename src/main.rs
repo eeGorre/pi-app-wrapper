@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use tauri::Manager;
 
-use backend::{ensure_backend, resolve_url, DEFAULT_URL};
+use backend::{ensure_backend, load_config, AppConfig};
 use state::{Hwnd, Shared, poll_loop, state_server};
 
 /// Window/taskbar/tray icon pair: the colorful logo when the model is
@@ -28,12 +28,14 @@ const MONO_ICO: &[u8] = include_bytes!("../assets/pi-logo-48-mono.png");
 const BAR_SCRIPT: &str = include_str!("../assets/bar.js");
 
 fn main() {
-    let url = resolve_url();
+    let cfg = load_config();
+    let url = cfg.ui_url.clone();
     let url = match url.parse::<tauri::Url>() {
         Ok(_) => url,
         Err(_) => {
-            eprintln!("pi-web-app: bad url {url}, falling back to {DEFAULT_URL}");
-            DEFAULT_URL.to_string()
+            let fallback = AppConfig::default().ui_url;
+            eprintln!("pi-harness: bad url {url}, falling back to {fallback}");
+            fallback
         }
     };
     let state: Shared = Arc::new(std::sync::Mutex::new(state::BarState::default()));
@@ -55,18 +57,21 @@ fn main() {
                 let sw = switching.clone();
                 let h = Arc::clone(&hwnd);
                 let ah = app.handle().clone();
-                std::thread::spawn(move || state_server(s, sw, h, ah));
+                let scfg = cfg.clone();
+                std::thread::spawn(move || state_server(s, sw, h, ah, scfg));
             }
             {
                 let s = Arc::clone(&state);
-                std::thread::spawn(move || poll_loop(s));
+                std::thread::spawn(move || poll_loop(s, cfg.basalt_port, cfg.basalt_config.clone()));
             }
             let win_icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
             let win = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::External(
-                    url.parse().unwrap_or_else(|_| DEFAULT_URL.parse().unwrap()),
+                    url.parse().unwrap_or_else(|_| {
+                        AppConfig::default().ui_url.parse().unwrap()
+                    }),
                 ),
             )
             .title("Pi Harness")
@@ -77,7 +82,10 @@ fn main() {
             .inner_size(1280.0, 800.0)
             .min_inner_size(640.0, 480.0)
             .visible(false)
-            .initialization_script(BAR_SCRIPT)
+            .initialization_script(&BAR_SCRIPT.replace(
+                "__STATE_ORIGIN__",
+                &format!("http://127.0.0.1:{}", cfg.state_port),
+            ))
             .build()?;
 
             let icon = tauri::image::Image::from_bytes(COLOR_ICO)?;

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tauri::Manager;
 
-use crate::backend::{http_get, kill_basalt, switch_model_thread, BASALT_PORT, basalt_config};
+use crate::backend::{AppConfig, http_get, kill_basalt, switch_model_thread};
 
 pub const POLL_MS: u64 = 1000;
 
@@ -29,12 +29,13 @@ pub type Shared = Arc<Mutex<BarState>>;
 
 /// Background poller: model packs on disk, config pack, basalt health and
 /// the live decode speed.
-pub fn poll_loop(state: Shared) {
-    let cfg = basalt_config();
+pub fn poll_loop(state: Shared, basalt_port: u16, cfg_path: std::path::PathBuf) {
+    let cfg = cfg_path;
     // All probing happens lock-free; the shared state is refreshed from a
     // snapshot in a short lock, so a slow or dead basalt cannot stall the
     // state server or the icon watcher.
     let mut snap = BarState::default();
+    let mut alias: Option<String> = None;
     loop {
         if let Some(dir) = cfg.parent() {
             if let Ok(rd) = std::fs::read_dir(dir) {
@@ -53,9 +54,14 @@ pub fn poll_loop(state: Shared) {
                 snap.cfg_pack = v["models"][0]["model"]
                     .as_str()
                     .map(|m| m.trim_end_matches(".basalt").to_string());
+                // The model name is pulled from this config (alias field)
+                // until the engine reports its own.
+                if let Some(a) = v["models"][0]["alias"].as_str() {
+                    alias = Some(a.to_string());
+                }
             }
         }
-        match http_get(BASALT_PORT, "/health") {
+        match http_get(basalt_port, "/health") {
             Some(body) => {
                 snap.running = true;
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
@@ -69,7 +75,7 @@ pub fn poll_loop(state: Shared) {
                 snap.loading = false;
             }
         }
-        if let Some(body) = http_get(BASALT_PORT, "/metrics") {
+        if let Some(body) = http_get(basalt_port, "/metrics") {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
                 if let Some(m) = v["engine"]["model"].as_str() {
                     snap.model = m.to_string();
@@ -90,6 +96,11 @@ pub fn poll_loop(state: Shared) {
                 };
             }
         }
+        if snap.model.is_empty() {
+            if let Some(a) = alias.clone() {
+                snap.model = a;
+            }
+        }
         *state.lock().unwrap() = snap.clone();
         thread::sleep(Duration::from_millis(POLL_MS));
     }
@@ -98,8 +109,6 @@ pub fn poll_loop(state: Shared) {
 /// Tiny local HTTP surface for the page: `GET /state` (bar data) and
 /// `GET /switch?pack=X` (model switch). Plain std sockets: no tauri ACL in
 /// the path, the page talks to it like any local service.
-pub const STATE_PORT: u16 = 8505;
-
 /// Minimal percent-decoding for query values (pack names may carry spaces).
 fn pct_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -172,9 +181,11 @@ pub fn state_server(
     switching: Arc<AtomicBool>,
     hwnd: Hwnd,
     app: tauri::AppHandle,
+    cfg: AppConfig,
 ) {
-    let Ok(listener) = TcpListener::bind(("127.0.0.1", STATE_PORT)) else {
-        eprintln!("pi-web-app: cannot bind state port {STATE_PORT}");
+    let port = cfg.state_port;
+    let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else {
+        eprintln!("pi-harness: cannot bind state port {port}");
         return;
     };
     for stream in listener.incoming() {
@@ -185,6 +196,7 @@ pub fn state_server(
         let switching = Arc::clone(&switching);
         let hwnd = Arc::clone(&hwnd);
         let app = app.clone();
+        let scfg = cfg.clone();
         thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
             let mut buf = [0u8; 2048];
@@ -210,7 +222,8 @@ pub fn state_server(
                     .map(pct_decode)
                     .unwrap_or_default();
                 if !pack.is_empty() {
-                    thread::spawn(move || switch_model_thread(pack, switching));
+                    let sw_scfg = scfg.clone();
+                    thread::spawn(move || switch_model_thread(pack, switching, sw_scfg));
                 }
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/max") {
@@ -218,12 +231,18 @@ pub fn state_server(
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/stop") {
                 // Stop the engine without relaunching it.
-                std::thread::spawn(|| {
-                    let _ = kill_basalt();
+                let st_scfg = scfg.clone();
+                std::thread::spawn(move || {
+                    let name = st_scfg
+                        .basalt_exe
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "basalt.exe".to_string());
+                    let _ = kill_basalt(&name, st_scfg.basalt_port);
                 });
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/monitor") {
-                let url = format!("http://127.0.0.1:{}/", BASALT_PORT);
+                let url = format!("http://127.0.0.1:{}/", cfg.basalt_port);
                 let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/hide") {

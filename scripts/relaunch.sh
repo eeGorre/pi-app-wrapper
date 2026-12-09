@@ -19,11 +19,23 @@ for _ in $(seq 1 20); do
     'if (Get-Process "PiHarness","Pi Harness","pi-web-app","pi-harness" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }' && break
   sleep 0.5
 done
-for _ in $(seq 1 10); do
+for _ in $(seq 1 30); do
   cp "$REL/pi-harness.exe" "$DEST/PiHarness.exe" && break
   sleep 0.5
 done
 cp "$REL/WebView2Loader.dll" "$DEST/WebView2Loader.dll"
+# Seed the user-editable config once; existing files are never touched.
+if [ ! -f "$DEST/PiHarness.config.json" ]; then
+  cat > "$DEST/PiHarness.config.json" <<'JSON'
+{
+  "basalt_exe": "D:\\AI\\basalt\\bin\\basalt.exe",
+  "basalt_config": "D:\\AI\\basalt\\models\\qwen4-35b.json",
+  "basalt_port": 8080,
+  "state_port": 8505,
+  "ui_url": "http://127.0.0.1:8504"
+}
+JSON
+fi
 cd "$DEST" && setsid nohup "./PiHarness.exe" >/dev/null 2>&1 &
 sleep 6
 echo "relaunched from local path"

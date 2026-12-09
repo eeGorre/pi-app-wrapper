@@ -1,59 +1,102 @@
-# pi-app-wrapper
+# Pi Harness
 
-Windows desktop shell for PI WEB (`@jmfederico/pi-web`): a native window
-(tao + WebView2 via wry) rendering the PI WEB UI served from WSL. No browser
-tabs, no address bar — the same "Windows app on top of a WSL backend"
-principle as Antigravity's desktop client.
+A native Windows desktop shell for the **pi-web** agent UI with first-class
+control of the local **basalt** LLM engine. One window, no browser tabs: a
+frameless WebView2 window renders the pi-web UI served from WSL, an injected
+status bar shows the engine state and drives it, and a tray icon parks the app
+when it is "closed".
 
-## How it works
+The shell is a wrapper, not a host: the pi stack (pi-web server and session
+daemon) runs independently inside WSL, and the basalt engine runs as a plain
+Windows process. Closing or quitting the harness never stops either of them.
 
-- The window opens `http://127.0.0.1:8504` (override: first CLI argument or
-  `PI_WEB_URL`).
-- The backend (`pi-web-server`, `pi-web-sessiond`) runs inside WSL as systemd
-  user services. WSL2 mirrored networking makes the WSL loopback reachable
-  from Windows at `127.0.0.1`.
-- If the port is not answering at launch, the app runs
-  `wsl.exe -- bash -lc "export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user start pi-web pi-web-sessiond"`
-  and waits up to 30 s before creating the webview. The window itself appears
-  immediately (blank = "loading"). `systemctl start` on an active unit is a
-  no-op, so repeated launches are safe.
-- WebView2 keeps a persistent profile in `%LOCALAPPDATA%\PiWebApp\UserData`
-  (cache, localStorage, cookies survive restarts).
-- The window is **frameless**: the native caption is stripped at runtime
-  (keeping `WS_THICKFRAME`, so DWM shadow, border-resize and Win11 rounding
-  stay native) and replaced by an HTML title bar injected into the page.
-  The bar blends with the active pi-web theme (`--pi-bg` / `--pi-text`),
-  carries the window controls (minimize / maximize, and close which parks
-  the app in the system tray — the tray icon menu opens or quits it) and is
-  draggable (native cursor-follow loop while the bar is pressed).
-- The bar hosts a **basalt control**: a model picker over the `.basalt`
-  packs in the models directory, plus the running model name and live
-  decode speed. State is polled natively from basalt's `/health` and
-  `/metrics` and served to the page through a custom protocol; the page
-  must fetch the WebView2 workaround form `http://piw.localhost/state`
-  (wry registers the filter as `http://piw.*`, not `piw://*`).
-- Picking a model asks for confirmation, then kills the running engine
-  (`taskkill /IM basalt.exe /F /T`), rewrites `models[0].model` in the
-  serve config (timestamped `.bak-panel-*` backup) and relaunches
-  `basalt.exe serve --config … --python …` as a Windows process.
-  Paths override with `PIW_BASALT_HOME` / `PIW_BASALT_CONFIG`.
+## What it is made of
 
-## Build (from WSL)
+- **pi-web UI** (`@jmfederico/pi-web`) served from WSL at `ui_url`
+  (default `http://127.0.0.1:8504`). WSL2 mirrored networking makes the WSL
+  loopback reachable from Windows.
+- **basalt engine**: a Windows console process that serves the model on
+  `basalt_port` (default `8080`). It is launched headless — no console window,
+  no terminal tab — with stdout/stderr appended to `<basalt home>/logs/
+  basalt-harness.log`.
+- **This shell** (Tauri 2): the frameless window, the status bar, the tray,
+  the engine lifecycle and a small local HTTP surface on `state_port`
+  (default `8505`) that the injected bar script talks to.
+
+## The status bar
+
+An HTML bar is injected into the pi-web page at startup. It blends with the
+active pi-web theme and carries:
+
+- the **model name** and the **live decode speed**. The speed mirrors the
+  basalt stats page exactly: the live 2 s window while generating, otherwise
+  the newest finished request's decode rate. The model name is pulled from the
+  basalt serve config (`models[0].alias`) and overridden by the engine's
+  `/metrics` while it runs.
+- an **engine menu** opened by clicking the model pill (Restart / Stop /
+  Monitoring). Restart kills and relaunches the engine with the current pack;
+  Stop kills it without relaunching; Monitoring opens the basalt stats page in
+  the default browser.
+- the **window controls** (minimize / maximize / close). Close parks the app
+  in the tray; the tray icon exists only in that state. The bar background
+  drags the window natively.
+
+## Engine lifecycle
+
+- At harness start the pi-web services are (re)started in WSL with
+  `systemctl --user start pi-web pi-web-sessiond` — a no-op on active units,
+  so repeated launches are safe. basalt itself is only started/stopped
+  through the bar menu.
+- A pack switch rewrites `models[0].model` in the serve config (timestamped
+  `.bak-panel-*` backup), kills the engine by image name and relaunches it.
+- Kill uses `taskkill /IM <exe name> /F /T` with the name taken from the
+  config, waits for the port to free, then relaunches.
+
+## Tray
+
+The tray icon is hidden by default and appears only while the window is hidden
+via the close button. Right-click opens the menu (Open Pi Harness / Quit Pi
+Harness); double-click shows the window again. Quit stops the harness only.
+A single-instance plugin makes a second launch focus the running window.
+
+## Configuration
+
+`PiHarness.config.json` next to the executable. Missing file or missing keys
+fall back to the defaults below, so an empty config still boots:
+
+```json
+{
+  "basalt_exe": "D:\\AI\\basalt\\bin\\basalt.exe",
+  "basalt_config": "D:\\AI\\basalt\\models\\qwen4-35b.json",
+  "basalt_port": 8080,
+  "state_port": 8505,
+  "ui_url": "http://127.0.0.1:8504"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `basalt_exe` | Engine executable. Its `<home>/bin/` parent is the install root; the venv python (`<home>/.venv/Scripts/python.exe`) and the log dir (`<home>/logs/`) are derived from it. |
+| `basalt_config` | Serve config whose `models[0].model` a pack switch rewrites and whose `models[0].alias` seeds the model name. |
+| `basalt_port` | Port of the basalt HTTP API (`/health`, `/metrics`, `/v1`). |
+| `state_port` | Port of the shell's local bar surface (`/state`, `/switch`, `/max`, `/stop`, `/monitor`, `/hide`). |
+| `ui_url` | pi-web UI URL opened in the window. |
+
+## Build and run (from WSL)
 
     cargo build --release --target x86_64-pc-windows-gnu
 
-`WebView2Loader.dll` is imported dynamically — copy it next to the exe:
-
-    cp target/x86_64-pc-windows-gnu/release/build/webview2-com-sys-*/out/x64/WebView2Loader.dll \
-       target/x86_64-pc-windows-gnu/release/
-
-## Run
-
-    target/x86_64-pc-windows-gnu/release/pi-web-app.exe [URL]
+`scripts/relaunch.sh` stops any running instance, deploys the artifact to a
+local Windows folder (`C:\Users\<you>\AppData\Local\Pi Harness\`, because
+Explorer and Task Manager resolve icons only reliably from local paths),
+copies `WebView2Loader.dll` next to the exe, seeds the config file once and
+launches it.
 
 ## Requirements
 
 - Windows 10/11 with the WebView2 runtime (preinstalled with Edge).
 - WSL2 with `@jmfederico/pi-web` installed globally and the user units
   `pi-web.service` / `pi-web-sessiond.service` enabled.
+- A basalt installation laid out as `<home>/bin/basalt.exe` with a venv at
+  `<home>/.venv/`.
 - mingw-w64 in WSL for cross-compilation (`x86_64-w64-mingw32-windres`).

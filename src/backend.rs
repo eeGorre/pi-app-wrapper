@@ -8,32 +8,54 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-pub const DEFAULT_URL: &str = "http://127.0.0.1:8504";
 pub const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 pub const BACKEND_WAIT_SECS: u64 = 60;
-pub const BASALT_PORT: u16 = 8080;
 
-/// basalt installation root (override: `PIW_BASALT_HOME`).
-pub fn basalt_home() -> PathBuf {
-    std::env::var_os("PIW_BASALT_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"D:\AI\basalt"))
+/// User-editable settings: `PiHarness.config.json` next to the executable.
+/// Every field falls back to the documented default when the file or a key
+/// is missing, so an empty or partial config still boots.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    /// basalt engine executable; its `<home>/bin/` parent is the install root
+    /// (venv python and log dir are derived from it).
+    pub basalt_exe: PathBuf,
+    /// Serve config whose `models[0].model` a pack switch rewrites.
+    pub basalt_config: PathBuf,
+    pub basalt_port: u16,
+    pub state_port: u16,
+    pub ui_url: String,
 }
 
-/// Serve config whose `models[0].model` the picker rewrites
-/// (override: `PIW_BASALT_CONFIG`).
-pub fn basalt_config() -> PathBuf {
-    std::env::var_os("PIW_BASALT_CONFIG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| basalt_home().join("models").join("qwen4-35b.json"))
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            basalt_exe: PathBuf::from(r"D:\AI\basalt\bin\basalt.exe"),
+            basalt_config: PathBuf::from(r"D:\AI\basalt\models\qwen4-35b.json"),
+            basalt_port: 8080,
+            state_port: 8505,
+            ui_url: "http://127.0.0.1:8504".to_string(),
+        }
+    }
 }
 
-pub fn resolve_url() -> String {
-    std::env::args()
-        .nth(1)
-        .or_else(|| std::env::var("PI_WEB_URL").ok())
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_URL.to_string())
+pub fn load_config() -> AppConfig {
+    let path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("PiHarness.config.json")))
+        .unwrap_or_else(|| PathBuf::from("PiHarness.config.json"));
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<AppConfig>(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Install root derived from the exe location: `<home>/bin/basalt.exe`.
+pub fn basalt_home(exe: &std::path::Path) -> PathBuf {
+    exe.parent()
+        .and_then(|bin| bin.parent())
+        .map(|home| home.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Split an http(s) URL into (host, port), applying default ports.
@@ -127,8 +149,7 @@ pub fn http_get(port: u16, path: &str) -> Option<String> {
 
 /// Rewrite `models[0].model` in the serve config (with a timestamped backup),
 /// unless the pack already matches.
-pub fn edit_config_model(pack: &str) -> std::io::Result<()> {
-    let path = basalt_config();
+pub fn edit_config_model(path: &std::path::Path, pack: &str) -> std::io::Result<()> {
     let want = format!("{pack}.basalt");
     let text = std::fs::read_to_string(&path)?;
     let mut v: serde_json::Value = serde_json::from_str(&text)?;
@@ -145,25 +166,25 @@ pub fn edit_config_model(pack: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn kill_basalt() {
+pub fn kill_basalt(exe_name: &str, port: u16) {
     let mut cmd = Command::new("taskkill.exe");
-    cmd.args(["/IM", "basalt.exe", "/F", "/T"]);
+    cmd.args(["/IM", exe_name, "/F", "/T"]);
     no_window(&mut cmd);
     let _ = cmd.status();
     // Give the 27 GB engine time to release the port before relaunching.
     for _ in 0..60 {
-        if !port_open("127.0.0.1", BASALT_PORT) {
+        if !port_open("127.0.0.1", port) {
             break;
         }
         std::thread::sleep(Duration::from_millis(250));
     }
 }
 
-pub fn launch_basalt() -> std::io::Result<()> {
-    let home = basalt_home();
-    let cfg = basalt_config();
+pub fn launch_basalt(cfg: &AppConfig) -> std::io::Result<()> {
+    let bin = cfg.basalt_exe.clone();
+    let home = basalt_home(&bin);
+    let serve_cfg = cfg.basalt_config.clone();
     let py = home.join(r".venv\Scripts\python.exe");
-    let bin = home.join(r"bin\basalt.exe");
     // The engine runs headless: no console window and no terminal tab is
     // ever created (CREATE_NO_WINDOW), and its output lands in a log file
     // under the basalt home so a failed launch stays diagnosable.
@@ -178,7 +199,7 @@ pub fn launch_basalt() -> std::io::Result<()> {
     cmd.args([
         "serve",
         "--config",
-        cfg.to_str().unwrap_or_default(),
+        serve_cfg.to_str().unwrap_or_default(),
         "--python",
         py.to_str().unwrap_or_default(),
     ]);
@@ -195,17 +216,22 @@ pub fn launch_basalt() -> std::io::Result<()> {
 /// Model switch flow (runs off the UI thread): kill a running engine, point
 /// the config at the chosen pack, relaunch. The `switching` flag makes
 /// overlapping clicks no-ops.
-pub fn switch_model_thread(pack: String, switching: Arc<AtomicBool>) {
+pub fn switch_model_thread(pack: String, switching: Arc<AtomicBool>, cfg: AppConfig) {
     if switching.swap(true, Ordering::SeqCst) {
         return;
     }
-    if port_open("127.0.0.1", BASALT_PORT) {
-        kill_basalt();
+    if port_open("127.0.0.1", cfg.basalt_port) {
+        let name = cfg
+            .basalt_exe
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "basalt.exe".to_string());
+        kill_basalt(&name, cfg.basalt_port);
     }
-    if let Err(e) = edit_config_model(&pack) {
-        eprintln!("pi-web-app: config edit failed: {e}");
+    if let Err(e) = edit_config_model(&cfg.basalt_config, &pack) {
+        eprintln!("pi-harness: config edit failed: {e}");
     }
-    if let Err(e) = launch_basalt() {
+    if let Err(e) = launch_basalt(&cfg) {
         eprintln!("pi-web-app: basalt launch failed: {e}");
     }
     switching.store(false, Ordering::SeqCst);

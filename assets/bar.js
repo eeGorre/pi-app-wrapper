@@ -85,19 +85,20 @@
   // IPC internals are; window operations go through core plugin commands,
   // app data through the two app commands below. Errors surface in the bar
   // label so a permission wall is visible instead of silent.
+  const HOST = "__STATE_ORIGIN__";
   const internals = () => window.__TAURI_INTERNALS__;
   const win = (cmd, args) =>
     internals().invoke("plugin:window|" + cmd, Object.assign({ label: "main" }, args || {}));
   const host = async (m) => {
     try {
-      if (m === "max") await fetch("http://127.0.0.1:8505/max");
+      if (m === "max") await fetch(HOST + "/max");
       else if (m === "min") await win("minimize");
-      else if (m === "hide") await fetch("http://127.0.0.1:8505/hide");
-      else if (m === "stop") await fetch("http://127.0.0.1:8505/stop");
-      else if (m === "monitor") await fetch("http://127.0.0.1:8505/monitor");
+      else if (m === "hide") await fetch(HOST + "/hide");
+      else if (m === "stop") await fetch(HOST + "/stop");
+      else if (m === "monitor") await fetch(HOST + "/monitor");
       else if (m === "dragstart") await win("start_dragging");
       else if (m.startsWith("switch:")) {
-        await fetch("http://127.0.0.1:8505/switch?pack=" + encodeURIComponent(m.slice(7)));
+        await fetch(HOST + "/switch?pack=" + encodeURIComponent(m.slice(7)));
       }
       else throw new Error("unknown " + m);
     } catch (e) {
@@ -238,7 +239,7 @@
       if (polling || document.hidden) return;
       polling = true;
       try {
-        const r = await fetch("http://127.0.0.1:8505/state");
+        const r = await fetch(HOST + "/state");
         state = await r.json();
         render();
       } catch (e) {
