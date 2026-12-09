@@ -467,45 +467,6 @@ const BAR_SCRIPT: &str = r##"
       label.querySelector(".piw-speed").textContent = " · " + speed;
     }
 
-    // Align the pill's left edge with the pi-web header's Chat tab border:
-    // measure once (boot + resize) through open shadow roots; fall back to a
-    // fixed offset when the tab cannot be found.
-    function findChatTab(root, depth) {
-      if (depth > 6) return null;
-      let found = null;
-      const walk = (el) => {
-        if (found) return;
-        for (const child of el.children || []) {
-          const txt = (child.textContent || "").trim();
-          if (txt === "Chat" && child.getBoundingClientRect().height > 0) {
-            found = child;
-            return;
-          }
-          if (child.shadowRoot) walk(child.shadowRoot);
-          if (!found) walk(child);
-        }
-      };
-      walk(root);
-      return found;
-    }
-    function alignPill() {
-      const ctl = $("piw-ctl");
-      const chat = findChatTab(document, 0);
-      if (!chat) {
-        if (!ctl.style.marginLeft) ctl.style.marginLeft = "30px";
-        return;
-      }
-      // Base = pill position without the current margin, so retries never
-      // measure a layout they themselves caused.
-      const base =
-        ctl.getBoundingClientRect().left - parseFloat(ctl.style.marginLeft || "0");
-      const delta = chat.getBoundingClientRect().left - base;
-      ctl.style.marginLeft = Math.max(0, delta) + "px";
-
-    }
-    for (const t of [0, 500, 1500, 3000]) setTimeout(alignPill, t);
-    window.addEventListener("resize", alignPill);
-
     // Click on the model zone cycles to the next pack; the confirm strip
     // (inside the bar) guards a running engine.
     function nextPack() {
