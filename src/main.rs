@@ -44,7 +44,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
         }))
-        .manage(state)
+        .manage(state.clone())
         .manage(switching.clone())
         .manage(hwnd.clone())
         .setup(move |app| {
