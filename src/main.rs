@@ -194,10 +194,19 @@ fn poll_loop(state: Shared) {
                         s.model = m.to_string();
                     }
                     s.generating = v["live"]["state"].as_str().unwrap_or("idle") != "idle";
-                    if let Some(t) = v["live"]["tok_s"].as_f64() {
-                        s.speed = Some(t);
-                    } else if let Some(arr) = v["requests"].as_array() {
-                        s.speed = arr.first().and_then(|r| r["decode_tok_s"].as_f64());
+                    // Only report a speed while something actually runs;
+                    // requests[] keeps finished entries with their own
+                    // decode stats, which is not the current rate.
+                    let active = v["live"]["slots"]["active"].as_i64().unwrap_or(0) > 0
+                        || v["engine"]["running"].as_i64().unwrap_or(0) > 0;
+                    if active {
+                        if let Some(t) = v["live"]["tok_s"].as_f64() {
+                            s.speed = Some(t);
+                        } else if let Some(arr) = v["requests"].as_array() {
+                            s.speed = arr.last().and_then(|r| r["decode_tok_s"].as_f64());
+                        }
+                    } else {
+                        s.speed = None;
                     }
                 }
             }
@@ -449,7 +458,7 @@ const BAR_SCRIPT: &str = r##"
       let speed = "остановлен";
       if (state.running && !state.loading && state.loaded) {
         name = state.model || "?";
-        speed = fmtSpeed(state.speed) + " tok/s";
+        speed = state.speed ? fmtSpeed(state.speed) + " tok/s" : "idle";
       } else if (state.loading) {
         speed = "загрузка модели…";
       } else if (state.running && !state.loaded) {
