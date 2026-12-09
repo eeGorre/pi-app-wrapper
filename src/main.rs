@@ -76,6 +76,7 @@ mod win32 {
     pub const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
     pub const GCLP_HBRBACKGROUND: i32 = -10;
     pub const DWMWA_CAPTION_COLOR: u32 = 35;
+    pub const DWMWA_BORDER_COLOR: u32 = 34;
     pub const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     // Tray machinery
     pub const HWND_MESSAGE: isize = -3;
@@ -221,6 +222,7 @@ static TRAY_NID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 static TRAY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Current window-class background brush, replaced on theme change.
 static CURRENT_BRUSH: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static CHILD_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 fn wide(s: &str) -> Vec<u16> {
     let mut v: Vec<u16> = s.encode_utf16().collect();
@@ -237,6 +239,7 @@ fn apply_caption(hwnd: isize, r: u8, g: u8, b: u8) {
     #[allow(unsafe_code)]
     unsafe {
         win32::DwmSetWindowAttribute(hwnd, win32::DWMWA_CAPTION_COLOR, &colorref, 4);
+        win32::DwmSetWindowAttribute(hwnd, win32::DWMWA_BORDER_COLOR, &colorref, 4);
         win32::DwmSetWindowAttribute(hwnd, win32::DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, 4);
     }
     apply_bg(hwnd, r, g, b);
@@ -266,6 +269,7 @@ static CHILD_ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::A
 
 const WM_NCHITTEST: u32 = 0x0084;
 const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const HTCAPTION: isize = 2;
 const HTLEFT: isize = 10;
 const HTRIGHT: isize = 11;
 const HTTOP: isize = 12;
@@ -315,6 +319,12 @@ extern "system" fn child_wndproc(hwnd: isize, msg: u32, wp: isize, lp: isize) ->
         let code = edge_hit(hwnd, lp);
         if code != 0 {
             return code;
+        }
+        // The bar strip belongs to the parent: report it transparent so the
+        // hit-test falls through to the top-level window, whose subclass
+        // answers HTCAPTION and lets DWM run the native move loop.
+        if in_bar_strip(hwnd, lp) {
+            return HTTRANSPARENT;
         }
     } else if msg == WM_NCLBUTTONDOWN && (HTLEFT..=HTBOTTOMRIGHT).contains(&wp) {
         let parent = MAIN_HWND.load(Ordering::SeqCst);
@@ -374,7 +384,37 @@ fn position_child(hwnd: isize) {
 
 /// Subclass the WebView2 child once it exists so edge zones resize the
 /// borderless window.
+/// Rects of the interactive controls inside the bar, reported by the page in
+/// physical pixels; clicks on them must stay with the page (HTCLIENT).
+static BAR_CONTROLS: std::sync::Mutex<Vec<(i32, i32, i32, i32)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Height of the bar in physical pixels, reported by the page together with
+/// the control rects.
+static BAR_HEIGHT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+fn in_bar_strip(hwnd: isize, lp: isize) -> bool {
+    let h = BAR_HEIGHT.load(Ordering::SeqCst);
+    if h <= 0 {
+        return false;
+    }
+    let x = (lp & 0xFFFF) as i16 as i32;
+    let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
+    let mut wr = std::mem::zeroed::<win32::RECT>();
+    #[allow(unsafe_code)]
+    unsafe {
+        win32::GetWindowRect(hwnd, &mut wr);
+    }
+    if y - wr.T >= h {
+        return false;
+    }
+    let rel_x = x - wr.L;
+    let controls = BAR_CONTROLS.lock().unwrap();
+    !controls.iter().any(|(l, t, r, b)| rel_x >= *l && rel_x < *r && y - wr.T >= *t && y - wr.T < *b)
+}
+
 fn install_child_subclass(hwnd: isize) {
+    CHILD_HWND.store(hwnd, Ordering::SeqCst);
     position_child(hwnd);
     #[allow(unsafe_code)]
     unsafe {
@@ -391,6 +431,39 @@ fn install_child_subclass(hwnd: isize) {
         );
     }
 }
+
+/// Parent window procedure: the bar strip is caption territory, so a press
+/// there starts Windows' modal move loop and the composited surface travels
+/// with the frame (no tearing, system-vsync drag cadence).
+extern "system" fn parent_wndproc(hwnd: isize, msg: u32, wp: isize, lp: isize) -> isize {
+    if msg == WM_NCHITTEST {
+        let h = BAR_HEIGHT.load(Ordering::SeqCst);
+        if h > 0 {
+            let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
+            let mut wr = std::mem::zeroed::<win32::RECT>();
+            #[allow(unsafe_code)]
+            unsafe {
+                win32::GetWindowRect(hwnd, &mut wr);
+            }
+            if y - wr.T < h {
+                return HTCAPTION;
+            }
+        }
+    }
+    #[allow(unsafe_code)]
+    let orig = PARENT_ORIG_WNDPROC.load(Ordering::SeqCst);
+    if orig == 0 {
+        return win32::DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    #[allow(unsafe_code)]
+    unsafe {
+        let f: unsafe extern "system" fn(isize, u32, isize, isize) -> isize =
+            std::mem::transmute(orig);
+        f(hwnd, msg, wp, lp)
+    }
+}
+
+static PARENT_ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 fn show_main() {
     #[allow(unsafe_code)]
@@ -454,48 +527,6 @@ extern "system" fn tray_wndproc(hwnd: isize, msg: u32, wp: isize, lp: isize) -> 
     #[allow(unsafe_code)]
     unsafe {
         win32::DefWindowProcW(hwnd, msg, wp, lp)
-    }
-}
-
-/// Drag state: while true, `drag_loop` follows the cursor with the window.
-static DRAG_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Native drag loop: the page only reports press/release; the window follows
-/// the cursor at ~60 Hz. Immune to WebView2 coordinate quirks.
-fn drag_loop() {
-    let mut last = win32::POINT { x: 0, y: 0 };
-    #[allow(unsafe_code)]
-    unsafe {
-        win32::GetCursorPos(&mut last);
-    }
-    while DRAG_ACTIVE.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(16));
-        #[allow(unsafe_code)]
-        unsafe {
-            let mut cur = win32::POINT { x: 0, y: 0 };
-            if !win32::GetCursorPos(&mut cur) {
-                continue;
-            }
-            let dx = cur.x - last.x;
-            let dy = cur.y - last.y;
-            last = cur;
-            if dx == 0 && dy == 0 {
-                continue;
-            }
-            let h = MAIN_HWND.load(Ordering::SeqCst);
-            let mut r = std::mem::zeroed::<win32::RECT>();
-            if win32::GetWindowRect(h, &mut r) != 0 {
-                win32::SetWindowPos(
-                    h,
-                    0,
-                    r.L + dx,
-                    r.T + dy,
-                    0,
-                    0,
-                    win32::SWP_NOSIZE | win32::SWP_NOZORDER | win32::SWP_NOACTIVATE,
-                );
-            }
-        }
     }
 }
 
@@ -1030,6 +1061,9 @@ const BAR_SCRIPT: &str = r##"
     $("piw-close").onclick = () => send("hide");
 
     // Drag: the page reports press/release; a native loop follows the cursor.
+    document.addEventListener("mousedown", (e) => {
+      send("md:" + (e.target.id || e.target.className || e.target.tagName));
+    }, true);
     bar.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       if (e.target.closest("#piw-ctl, .piw-wbtn, #piw-confirm")) return;
@@ -1203,12 +1237,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 })
                 .with_ipc_handler(move |req| {
                     let body = req.body();
+                    {
+                        use std::io::Write;
+                        if let Ok(mut f) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(r"C:\Users\Dreamo\AppData\Local\Temp\piw-ipc.log")
+                        {
+                            let _ = writeln!(f, "{body}");
+                        }
+                    }
                     if body == "dragstart" {
-                        if !DRAG_ACTIVE.swap(true, Ordering::SeqCst) {
-                            std::thread::spawn(drag_loop);
+                        // Let Windows' modal move loop take over: DWM then
+                        // moves the frame and the WebView2 surface as one
+                        // unit, so the surface can never tear behind the
+                        // frame. tao swallows this message on the top-level
+                        // window, so it is posted to the webview child, whose
+                        // default proc honours it.
+                        let h = CHILD_HWND.load(Ordering::SeqCst);
+                        if h != 0 {
+                            #[allow(unsafe_code)]
+                            unsafe {
+                                win32::PostMessageW(h as isize, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+                            }
                         }
                     } else if body == "dragend" {
-                        DRAG_ACTIVE.store(false, Ordering::SeqCst);
+                        // The modal move loop ends by itself on mouse-up.
                     } else if body == "min" {
                         unsafe {
                             win32::ShowWindow(hwnd_raw, win32::SW_MINIMIZE);
