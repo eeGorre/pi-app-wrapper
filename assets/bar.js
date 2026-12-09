@@ -37,7 +37,7 @@
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
     #piw-menu {
-      display: none; position: absolute; top: calc(100% + 2px);
+      display: none; position: absolute; top: calc(100% + 6px);
       left: 0; width: 100%; box-sizing: border-box; padding: 4px;
       background: #fff; color: #202124;
       border-radius: 8px;
