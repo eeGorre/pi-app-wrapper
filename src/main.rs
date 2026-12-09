@@ -242,19 +242,21 @@ fn kill_basalt() {
 
 fn launch_basalt() -> std::io::Result<()> {
     let home = basalt_home();
-    let exe = home.join("bin").join("basalt.exe");
     let cfg = basalt_config();
     let py = home.join(r".venv\Scripts\python.exe");
-    let mut cmd = Command::new(exe);
-    cmd.args([
-        "serve",
-        "--config",
-        cfg.to_str().unwrap_or_default(),
-        "--python",
-        py.to_str().unwrap_or_default(),
-    ]);
+    // The engine runs in its own minimized PowerShell window: when Windows
+    // routes consoles to the default terminal (Windows Terminal), the same
+    // command shows up as a tab in the already open terminal instead. When
+    // basalt exits, the wrapper exits with it and the window closes.
+    let script = format!(
+        "Set-Location '{}'; & '.\\bin\\basalt.exe' serve --config '{}' --python '{}'",
+        home.display(),
+        cfg.display(),
+        py.display()
+    );
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-WindowStyle", "Minimized", "-Command", &script]);
     cmd.current_dir(&home);
-    no_window(&mut cmd);
     cmd.spawn()?;
     Ok(())
 }
