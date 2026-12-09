@@ -19,7 +19,10 @@ for _ in $(seq 1 20); do
     'if (Get-Process "PiHarness","Pi Harness","pi-web-app","pi-harness" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }' && break
   sleep 0.5
 done
-cp "$REL/pi-harness.exe" "$DEST/PiHarness.exe"
+for _ in $(seq 1 10); do
+  cp "$REL/pi-harness.exe" "$DEST/PiHarness.exe" && break
+  sleep 0.5
+done
 cp "$REL/WebView2Loader.dll" "$DEST/WebView2Loader.dll"
 cd "$DEST" && setsid nohup "./PiHarness.exe" >/dev/null 2>&1 &
 sleep 6

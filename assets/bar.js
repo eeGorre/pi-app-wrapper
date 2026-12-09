@@ -35,8 +35,7 @@
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
     #piw-menu {
-      display: none; position: absolute; left: 50%; top: calc(100% + 2px);
-      transform: translateX(-50%); padding: 4px;
+      display: none; position: absolute; top: calc(100% + 2px); padding: 4px;
       background: #fff; color: #202124;
       border-radius: 8px;
       box-shadow: 0 4px 16px rgba(60, 64, 67, .16), 0 1px 3px rgba(60, 64, 67, .10);
@@ -168,6 +167,12 @@
     const closeMenu = () => menu.classList.remove("show");
     $("piw-ctl").onclick = (e) => {
       e.stopPropagation();
+      const pill = $("piw-ctl");
+      // Left-aligned under the pill, exactly its width. The pill is
+      // transform-centered, so offsetLeft would miss: use the painted rect.
+      const r = pill.getBoundingClientRect();
+      menu.style.left = r.left + "px";
+      menu.style.width = r.width + "px";
       menu.classList.toggle("show");
     };
     menu.addEventListener("click", (e) => {
