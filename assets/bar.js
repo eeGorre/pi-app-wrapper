@@ -94,6 +94,7 @@
       if (m === "max") await fetch(HOST + "/max");
       else if (m === "min") await win("minimize");
       else if (m === "hide") await fetch(HOST + "/hide");
+      else if (m === "start") await fetch(HOST + "/start");
       else if (m === "stop") await fetch(HOST + "/stop");
       else if (m === "monitor") await fetch(HOST + "/monitor");
       else if (m === "dragstart") await win("start_dragging");
@@ -154,6 +155,10 @@
       } else {
         muted = true;
       }
+      if (state.launch_error) {
+        speed = state.launch_error;
+        muted = true;
+      }
       if (name !== prevName) { nameEl.textContent = name; prevName = name; }
       const speedText = " · " + speed;
       if (speedText !== prevSpeed) { speedEl.textContent = speedText; prevSpeed = speedText; }
@@ -173,6 +178,12 @@
     const closeMenu = () => menu.classList.remove("show");
     $("piw-ctl").onclick = (e) => {
       e.stopPropagation();
+      // Inactive engine: the click is a launch attempt, not a menu.
+      const active = state && (state.running || state.loading);
+      if (!active) {
+        host("start");
+        return;
+      }
       menu.classList.toggle("show");
     };
     menu.addEventListener("click", (e) => {

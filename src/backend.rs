@@ -99,16 +99,24 @@ pub fn ensure_backend(url: &str) {
     // daemon, which the Terminal plugin needs separately.
     let script =
         "export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user start pi-web pi-web-sessiond";
-    let mut cmd = Command::new("wsl.exe");
-    cmd.args(["--", "bash", "-lc", script]);
-    no_window(&mut cmd);
-    let _ = cmd.status();
-    let deadline = Instant::now() + Duration::from_secs(BACKEND_WAIT_SECS);
-    while Instant::now() < deadline {
-        if port_open(&host, port) {
-            return;
+    // Retries matter after a reboot: the first wsl.exe call boots the VM,
+    // which can fail or arrive too late for the systemd units.
+    for _attempt in 0..3 {
+        let mut cmd = Command::new("wsl.exe");
+        cmd.args(["--", "bash", "-lc", script]);
+        no_window(&mut cmd);
+        match cmd.output() {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => eprintln!("pi-harness: wsl start exit {}", o.status),
+            Err(e) => eprintln!("pi-harness: wsl start failed: {e}"),
         }
-        std::thread::sleep(Duration::from_millis(400));
+        let deadline = Instant::now() + Duration::from_secs(BACKEND_WAIT_SECS / 3);
+        while Instant::now() < deadline {
+            if port_open(&host, port) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
     }
     eprintln!(
         "pi-web did not accept connections on {}:{} within {}s",
@@ -180,7 +188,7 @@ pub fn kill_basalt(exe_name: &str, port: u16) {
     }
 }
 
-pub fn launch_basalt(cfg: &AppConfig) -> std::io::Result<()> {
+pub fn launch_basalt(cfg: &AppConfig) -> std::io::Result<std::process::Child> {
     let bin = cfg.basalt_exe.clone();
     let home = basalt_home(&bin);
     let serve_cfg = cfg.basalt_config.clone();
@@ -209,8 +217,17 @@ pub fn launch_basalt(cfg: &AppConfig) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.spawn()?;
-    Ok(())
+    cmd.spawn()
+}
+
+/// Last non-empty log line: the honest reason a launch failed (e.g. the
+/// dGPU being disabled in BIOS shows up here as a CUDA init error).
+pub fn launch_error_tail(cfg: &AppConfig) -> Option<String> {
+    let home = basalt_home(&cfg.basalt_exe);
+    let path = home.join("logs").join("basalt-harness.log");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
+    Some(line.trim().chars().take(90).collect())
 }
 
 /// Model switch flow (runs off the UI thread): kill a running engine, point

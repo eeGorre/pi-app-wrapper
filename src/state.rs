@@ -9,13 +9,18 @@ use std::time::Duration;
 
 use tauri::Manager;
 
-use crate::backend::{AppConfig, http_get, kill_basalt, switch_model_thread};
+use crate::backend::{
+    AppConfig, http_get, kill_basalt, launch_basalt, launch_error_tail, port_open,
+    switch_model_thread,
+};
 
 pub const POLL_MS: u64 = 1000;
 
 /// State shared between the poller thread and the bar page.
 #[derive(Default, Clone, serde::Serialize)]
 pub struct BarState {
+    #[serde(default)]
+    pub launch_error: Option<String>,
     pub(crate) packs: Vec<String>,
     pub(crate) cfg_pack: Option<String>,
     pub(crate) model: String,
@@ -64,6 +69,7 @@ pub fn poll_loop(state: Shared, basalt_port: u16, cfg_path: std::path::PathBuf) 
         match http_get(basalt_port, "/health") {
             Some(body) => {
                 snap.running = true;
+                snap.launch_error = None;
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
                     snap.loaded = v["loaded"].as_bool().unwrap_or(false);
                     snap.loading = v["loading"].as_bool().unwrap_or(false);
@@ -228,6 +234,50 @@ pub fn state_server(
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/max") {
                 window_op("max", Arc::clone(&hwnd));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/start") {
+                // Inactive engine: a pill click asks for a launch attempt.
+                let st = Arc::clone(&state);
+                let scfg = scfg.clone();
+                std::thread::spawn(move || {
+                    if port_open("127.0.0.1", scfg.basalt_port) {
+                        return;
+                    }
+                    let mut child = match launch_basalt(&scfg) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            *st.lock().unwrap() = {
+                                let mut s = st.lock().unwrap();
+                                s.launch_error = Some(format!("launch failed: {e}"));
+                                s.clone()
+                            };
+                            return;
+                        }
+                    };
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(90);
+                    loop {
+                        if port_open("127.0.0.1", scfg.basalt_port) {
+                            return;
+                        }
+                        if let Ok(Some(status)) = child.try_wait() {
+                            let tail = launch_error_tail(&scfg)
+                                .unwrap_or_else(|| format!("exit {status}"));
+                            let mut s = st.lock().unwrap();
+                            s.launch_error = Some(tail);
+                            return;
+                        }
+                        if std::time::Instant::now() > deadline {
+                            let mut s = st.lock().unwrap();
+                            s.launch_error =
+                                launch_error_tail(&scfg).or_else(|| {
+                                    Some("engine did not come up".to_string())
+                                });
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                });
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/stop") {
                 // Stop the engine without relaunching it.
