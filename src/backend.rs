@@ -72,9 +72,9 @@ pub fn ensure_backend(url: &str) {
     if !LOCAL_HOSTS.contains(&host.as_str()) {
         return;
     }
-    if port_open(&host, port) {
-        return;
-    }
+    // Start both units unconditionally: `systemctl start` is a no-op on
+    // active units, and an open pi-web port says nothing about the session
+    // daemon, which the Terminal plugin needs separately.
     let script =
         "export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user start pi-web pi-web-sessiond";
     let mut cmd = Command::new("wsl.exe");
