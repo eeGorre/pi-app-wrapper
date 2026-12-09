@@ -337,36 +337,27 @@ const BAR_SCRIPT: &str = r##"
       z-index: 2147483647; display: flex; align-items: center;
       padding: 0 0 0 12px; background: var(--pi-bg, #f7f1e6);
       color: var(--pi-text, #15131b);
-      font: var(--pi-control-font-size, 13px)
-        var(--pi-control-font-family, var(--pi-font, system-ui, sans-serif));
+      font: 12.5px/1 var(--pi-font, system-ui, sans-serif);
       user-select: none; -webkit-user-select: none;
     }
     #piw-bar .piw-logo { width: 18px; height: 18px; flex: none; display: block; }
     #piw-bar .piw-spacer { flex: 1; }
     #piw-ctl {
-      display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px;
+      display: flex; align-items: center; height: 24px; padding: 0 9px;
       margin-right: 10px;
       border: none; border-radius: 6px; cursor: pointer;
-      background: transparent; color: inherit; font: inherit; white-space: nowrap;
+      background: color-mix(in srgb, var(--pi-text) 5%, transparent);
+      color: inherit; font: inherit; white-space: nowrap;
     }
-    #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
+    #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 10%, transparent); }
     #piw-ctl.piw-muted { opacity: .7; }
-    #piw-label .piw-name { font-weight: 500; color: var(--pi-text, #15131b); }
-    #piw-label .piw-speed { color: var(--pi-text-secondary, var(--pi-text, #15131b)); opacity: .75; }
-    #piw-pop {
-      position: fixed; top: ${H + 6}px; left: 12px; min-width: 240px;
-      z-index: 2147483647; background: var(--pi-surface, #fff);
-      border: none; border-radius: 10px; padding: 6px;
-      display: none; box-shadow: 0 12px 32px rgba(0,0,0,.18); color: var(--pi-text, #111);
-      font: 13.5px system-ui, sans-serif;
+    #piw-label .piw-name {
+      font-weight: 500;
+      color: color-mix(in srgb, var(--pi-text, #15131b) 82%, transparent);
     }
-    #piw-pop.open { display: block; }
-    .piw-item {
-      padding: 9px 14px; border-radius: 7px; cursor: pointer;
-      display: flex; gap: 8px; align-items: center; font: inherit;
+    #piw-label .piw-speed {
+      color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
-    .piw-item:hover { background: color-mix(in srgb, var(--pi-text) 6%, transparent); }
-    .piw-item.cur { background: color-mix(in srgb, var(--pi-text) 6%, transparent); }
     #piw-confirm { display: none; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; margin-right: 10px; }
     #piw-confirm.show { display: flex; }
     #piw-confirm button {
@@ -400,7 +391,6 @@ const BAR_SCRIPT: &str = r##"
 
   let state = null;
   let pendingPack = null;
-  let packsKey = "";
 
   // Host channel: tauri core JS is not exposed to remote pages, but the
   // IPC internals are; window operations go through core plugin commands,
@@ -437,10 +427,7 @@ const BAR_SCRIPT: &str = r##"
     const bar = document.createElement("div");
     bar.id = "piw-bar";
     bar.innerHTML = BAR_HTML;
-    const pop = document.createElement("div");
-    pop.id = "piw-pop";
     document.body.appendChild(bar);
-    document.body.appendChild(pop);
 
     const $ = (id) => document.getElementById(id);
 
@@ -466,28 +453,15 @@ const BAR_SCRIPT: &str = r##"
         '<span class="piw-name"></span><span class="piw-speed"></span>';
       label.querySelector(".piw-name").textContent = name;
       label.querySelector(".piw-speed").textContent = " · " + speed;
-      const key = state.packs.join("|") + "#" + (state.cfg_pack || "");
-      if (key !== packsKey) {
-        packsKey = key;
-        pop.innerHTML = "";
-        for (const p of state.packs) {
-          const it = document.createElement("div");
-          it.className = "piw-item";
-          it.textContent = p;
-          it.onclick = () => choose(p);
-          pop.appendChild(it);
-        }
-        if (!state.packs.length) {
-          const it = document.createElement("div");
-          it.className = "piw-item";
-          it.style.opacity = ".6";
-          it.textContent = "нет .basalt моделей";
-          pop.appendChild(it);
-        }
-      }
-      for (const it of pop.children) {
-        it.classList.toggle("cur", it.textContent === state.cfg_pack);
-      }
+    }
+
+    // Click on the model zone cycles to the next pack; the confirm strip
+    // (inside the bar) guards a running engine.
+    function nextPack() {
+      const packs = (state && state.packs) || [];
+      if (!packs.length) return null;
+      const cur = packs.indexOf(state.cfg_pack);
+      return packs[(cur + 1) % packs.length];
     }
 
     function choose(pack) {
@@ -511,13 +485,7 @@ const BAR_SCRIPT: &str = r##"
       $("piw-confirm").classList.remove("show");
       pendingPack = null;
     };
-    $("piw-ctl").onclick = (e) => {
-      e.stopPropagation();
-      pop.classList.toggle("open");
-    };
-    document.addEventListener("click", (e) => {
-      if (!pop.contains(e.target)) pop.classList.remove("open");
-    });
+    $("piw-ctl").onclick = () => choose(nextPack());
     $("piw-min").onclick = () => host("min");
     $("piw-max").onclick = () => host("max");
     $("piw-close").onclick = () => host("hide");
