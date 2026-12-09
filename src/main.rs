@@ -62,7 +62,7 @@ fn main() {
                     url.parse().unwrap_or_else(|_| DEFAULT_URL.parse().unwrap()),
                 ),
             )
-            .title("Pi Web")
+            .title("Pi Harness")
             .icon(win_icon.clone())?
             .decorations(false)
             .shadow(true)
@@ -76,7 +76,7 @@ fn main() {
             let icon = tauri::image::Image::from_bytes(include_bytes!("../assets/app.ico"))?;
             tauri::tray::TrayIconBuilder::with_id("main-tray")
                 .icon(icon)
-                .tooltip("Pi Web")
+                .tooltip("Pi Harness")
                 .on_tray_icon_event(|tray, event| {
                     if let tauri::tray::TrayIconEvent::DoubleClick { .. } = event {
                         show_main(tray.app_handle());
@@ -113,11 +113,11 @@ fn main() {
 
             *hwnd.lock().unwrap() = win.hwnd().ok().map(|h| h.0 as isize);
 
-            let h = Arc::clone(&hwnd);
             win.on_window_event(move |event| {
+                // Closing the harness shuts the pi stack down with it.
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    state::window_op("hide", Arc::clone(&h));
+                    state::shutdown_pi_and_exit();
                 }
             });
 

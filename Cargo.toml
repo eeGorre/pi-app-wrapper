@@ -1,5 +1,5 @@
 [package]
-name = "pi-web-app"
+name = "pi-harness"
 version = "0.1.0"
 edition = "2021"
 description = "Standalone Windows desktop wrapper for the PI WEB web UI (WebView2 via Tauri); backend runs in WSL"

@@ -2278,7 +2278,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-web-app"
+name = "pi-harness"
 version = "0.1.0"
 dependencies = [
  "serde",

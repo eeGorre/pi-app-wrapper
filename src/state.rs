@@ -178,6 +178,18 @@ pub fn window_op(op: &str, hwnd: Hwnd) {
     }
 }
 
+/// Stop the pi-web systemd user services in WSL and exit the process. The
+/// wsl child is spawned detached so it outlives the harness exit.
+pub fn shutdown_pi_and_exit() {
+    let script =
+        "export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop pi-web pi-web-sessiond";
+    let mut cmd = std::process::Command::new("wsl.exe");
+    cmd.args(["--", "bash", "-lc", script]);
+    crate::backend::no_window(&mut cmd);
+    let _ = cmd.spawn();
+    std::process::exit(0);
+}
+
 pub fn state_server(state: Shared, switching: Arc<AtomicBool>, hwnd: Hwnd) {
     let Ok(listener) = TcpListener::bind(("127.0.0.1", STATE_PORT)) else {
         eprintln!("pi-web-app: cannot bind state port {STATE_PORT}");
@@ -223,6 +235,9 @@ pub fn state_server(state: Shared, switching: Arc<AtomicBool>, hwnd: Hwnd) {
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/min") {
                 window_op("min", Arc::clone(&hwnd));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/exit") {
+                shutdown_pi_and_exit();
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/hide") {
                 window_op("hide", Arc::clone(&hwnd));
