@@ -61,9 +61,9 @@
     '<span id="piw-confirm">Перезапустить basalt с <b id="piw-cname"></b>?' +
       '<button class="piw-yes" id="piw-yes">Да</button>' +
       '<button id="piw-no">Отмена</button></span>' +
-    '<button class="piw-wbtn" id="piw-min" title="Свернуть в трей"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
+    '<button class="piw-wbtn" id="piw-min" title="Свернуть"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
     '<button class="piw-wbtn" id="piw-max" title="Развернуть/восстановить"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>' +
-    '<button class="piw-wbtn piw-close" id="piw-close" title="Закрыть Pi Harness (остановит pi)"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
+    '<button class="piw-wbtn piw-close" id="piw-close" title="Свернуть в трей"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
 
   let state = null;
   let pendingPack = null;
@@ -81,7 +81,6 @@
       else if (m === "min") await fetch("http://127.0.0.1:8505/min");
       else if (m === "hide") await fetch("http://127.0.0.1:8505/hide");
       else if (m === "show") await fetch("http://127.0.0.1:8505/show");
-      else if (m === "exit") await fetch("http://127.0.0.1:8505/exit");
       else if (m === "dragstart") await win("start_dragging");
       else if (m.startsWith("switch:")) {
         await fetch("http://127.0.0.1:8505/switch?pack=" + encodeURIComponent(m.slice(7)));
@@ -182,9 +181,9 @@
       pendingPack = null;
     };
     $("piw-ctl").onclick = () => choose(nextPack());
-    $("piw-min").onclick = () => host("hide");
+    $("piw-min").onclick = () => host("min");
     $("piw-max").onclick = () => host("max");
-    $("piw-close").onclick = () => host("exit");
+    $("piw-close").onclick = () => host("hide");
 
     // Drag: the bar background hands the press to Windows' modal move loop
     // through the tauri window plugin, so the composited surface travels

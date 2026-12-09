@@ -18,10 +18,13 @@ use tauri::Manager;
 use backend::{ensure_backend, resolve_url, DEFAULT_URL};
 use state::{Hwnd, Shared, poll_loop, state_server};
 
-/// Bar/taskbar/tray icon pair: color when the model is reachable,
-/// monochrome otherwise.
-const COLOR_ICO: &[u8] = include_bytes!("../assets/pi-logo-48.png");
-const MONO_ICO: &[u8] = include_bytes!("../assets/pi-logo-48-mono.png");
+/// Window/taskbar/tray icon pair: readable silhouettes at small sizes —
+/// salmon when the model is reachable, gray otherwise. The colorful logo
+/// lives in the bar (and in the exe resource for large sizes); the 48 px
+/// color blocks turn to confetti at 16 px, which is where the Task Manager
+/// process row renders the window icon.
+const SALMON_ICO: &[u8] = include_bytes!("../assets/pi-logo-32-salmon.png");
+const GRAY_ICO: &[u8] = include_bytes!("../assets/pi-logo-32-gray.png");
 
 /// The injected title bar / control surface.
 const BAR_SCRIPT: &str = include_str!("../assets/bar.js");
@@ -54,7 +57,7 @@ fn main() {
         .manage(switching.clone())
         .manage(hwnd.clone())
         .setup(move |app| {
-            let win_icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
+            let win_icon = tauri::image::Image::from_bytes(SALMON_ICO)?;
             let win = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
@@ -73,7 +76,7 @@ fn main() {
             .initialization_script(BAR_SCRIPT)
             .build()?;
 
-            let icon = tauri::image::Image::from_bytes(include_bytes!("../assets/app.ico"))?;
+            let icon = tauri::image::Image::from_bytes(SALMON_ICO)?;
             tauri::tray::TrayIconBuilder::with_id("main-tray")
                 .icon(icon)
                 .tooltip("Pi Harness")
@@ -99,7 +102,7 @@ fn main() {
                     if last != Some(ok) {
                         last = Some(ok);
                         if let Ok(img) =
-                            tauri::image::Image::from_bytes(if ok { COLOR_ICO } else { MONO_ICO })
+                            tauri::image::Image::from_bytes(if ok { SALMON_ICO } else { GRAY_ICO })
                         {
                             let _ = win_for_icons.set_icon(img.clone());
                             if let Some(t) = app_handle.tray_by_id("main-tray") {
@@ -114,10 +117,11 @@ fn main() {
             *hwnd.lock().unwrap() = win.hwnd().ok().map(|h| h.0 as isize);
 
             win.on_window_event(move |event| {
-                // Closing the harness shuts the pi stack down with it.
+                // Closing the harness hides it to the tray; the pi stack is
+                // independent and keeps running.
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    state::shutdown_pi_and_exit();
+                    state::window_op("hide", hwnd.clone());
                 }
             });
 

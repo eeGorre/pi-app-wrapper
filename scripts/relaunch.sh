@@ -8,7 +8,7 @@ DEST="/mnt/c/Users/Dreamo/AppData/Local/Pi Harness"
 mkdir -p "$DEST"
 # Windows locks a running exe: stop first, then replace.
 /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command \
-  'Get-Process "PiHarness","Pi Harness" -ErrorAction SilentlyContinue | Stop-Process -Force' || true
+  'Get-Process "PiHarness","Pi Harness","pi-web-app" -ErrorAction SilentlyContinue | Stop-Process -Force' || true
 sleep 1
 # Deploy under a space-free name: the Windows icon cache keys on the full
 # path, so overwriting the same file keeps stale icons; a new path misses.
