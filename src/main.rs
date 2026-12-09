@@ -51,6 +51,9 @@ fn main() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
         .manage(state)
         .manage(switching.clone())
         .manage(hwnd.clone())
@@ -114,12 +117,13 @@ fn main() {
 
             *hwnd.lock().unwrap() = win.hwnd().ok().map(|h| h.0 as isize);
 
+            let w = win.clone();
             win.on_window_event(move |event| {
                 // Closing the harness hides it to the tray; the pi stack is
                 // independent and keeps running.
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    state::window_op("hide", hwnd.clone());
+                    let _ = w.hide();
                 }
             });
 
@@ -135,9 +139,9 @@ fn main() {
 }
 
 fn show_main(app: &tauri::AppHandle) {
-    let h: Hwnd = app.state::<Hwnd>().inner().clone();
-    state::window_op("show", h);
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
         let _ = win.set_focus();
     }
 }

@@ -139,9 +139,6 @@ unsafe extern "system" {
     fn IsIconic(hwnd: isize) -> i32;
     fn IsZoomed(hwnd: isize) -> i32;
 }
-const SW_HIDE: u32 = 0;
-const SW_SHOW: u32 = 5;
-const SW_MINIMIZE: u32 = 6;
 const SW_RESTORE: u32 = 9;
 const SW_MAXIMIZE: u32 = 3;
 
@@ -156,15 +153,6 @@ pub fn window_op(op: &str, hwnd: Hwnd) {
     let Some(hwnd) = hwnd else { return };
     unsafe {
         match op {
-            "min" => {
-                ShowWindow(hwnd, SW_MINIMIZE);
-            }
-            "hide" => {
-                ShowWindow(hwnd, SW_HIDE);
-            }
-            "show" => {
-                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
-            }
             _ => {
                 // toggle maximize/restore
                 let cmd = if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 {
@@ -220,15 +208,6 @@ pub fn state_server(state: Shared, switching: Arc<AtomicBool>, hwnd: Hwnd) {
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/max") {
                 window_op("max", Arc::clone(&hwnd));
-                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
-            } else if target.starts_with("/min") {
-                window_op("min", Arc::clone(&hwnd));
-                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
-            } else if target.starts_with("/hide") {
-                window_op("hide", Arc::clone(&hwnd));
-                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
-            } else if target.starts_with("/show") {
-                window_op("show", Arc::clone(&hwnd));
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else {
                 "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".to_string()
