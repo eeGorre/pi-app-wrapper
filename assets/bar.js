@@ -17,13 +17,15 @@
     }
     #piw-bar .piw-logo { width: 18px; height: 18px; flex: none; display: block; }
     #piw-bar .piw-spacer { flex: 1; }
+    #piw-ctlwrap {
+      position: absolute; left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+    }
     #piw-ctl {
       display: flex; align-items: center; height: 24px; padding: 0 9px;
       border: none; border-radius: 6px; cursor: pointer;
       background: transparent;
       color: inherit; font: inherit; white-space: nowrap;
-      position: absolute; left: 50%; top: 50%;
-      transform: translate(-50%, -50%);
     }
     #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 10%, transparent); }
     #piw-ctl.piw-muted { opacity: .7; }
@@ -35,7 +37,8 @@
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
     #piw-menu {
-      display: none; position: absolute; top: calc(100% + 2px); padding: 4px;
+      display: none; position: absolute; top: calc(100% + 2px);
+      left: 0; width: 100%; box-sizing: border-box; padding: 4px;
       background: #fff; color: #202124;
       border-radius: 8px;
       box-shadow: 0 4px 16px rgba(60, 64, 67, .16), 0 1px 3px rgba(60, 64, 67, .10);
@@ -61,15 +64,17 @@
   `;
   const BAR_HTML =
     '<img class="piw-logo" alt="" src="' + LOGO + '">' +
+    '<div id="piw-ctlwrap">' +
     '<button id="piw-ctl" title="basalt: выбор модели">' +
       '<span id="piw-label">basalt…</span>' +
     '</button>' +
-    '<span class="piw-spacer"></span>' +
     '<div id="piw-menu">' +
       '<button data-act="restart">Restart</button>' +
       '<button data-act="stop">Stop</button>' +
       '<button data-act="monitor">Monitoring</button>' +
     '</div>' +
+    '</div>' +
+    '<span class="piw-spacer"></span>' +
     '<button class="piw-wbtn" id="piw-min" title="Свернуть"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
     '<button class="piw-wbtn" id="piw-max" title="Развернуть/восстановить"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>' +
     '<button class="piw-wbtn piw-close" id="piw-close" title="Свернуть в трей"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
@@ -167,12 +172,6 @@
     const closeMenu = () => menu.classList.remove("show");
     $("piw-ctl").onclick = (e) => {
       e.stopPropagation();
-      const pill = $("piw-ctl");
-      // Left-aligned under the pill, exactly its width. The pill is
-      // transform-centered, so offsetLeft would miss: use the painted rect.
-      const r = pill.getBoundingClientRect();
-      menu.style.left = r.left + "px";
-      menu.style.width = r.width + "px";
       menu.classList.toggle("show");
     };
     menu.addEventListener("click", (e) => {
