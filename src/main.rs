@@ -38,6 +38,7 @@ fn main() {
     };
     let state: Shared = Arc::new(std::sync::Mutex::new(state::BarState::default()));
     let switching = Arc::new(AtomicBool::new(false));
+    let hwnd: Hwnd = Arc::new(std::sync::Mutex::new(None));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
