@@ -8,10 +8,14 @@ DEST="/mnt/c/Users/Dreamo/AppData/Local/Pi Harness"
 mkdir -p "$DEST"
 # Windows locks a running exe: stop first, then replace.
 /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command \
-  'Get-Process "Pi Harness" -ErrorAction SilentlyContinue | Stop-Process -Force' || true
+  'Get-Process "PiHarness","Pi Harness" -ErrorAction SilentlyContinue | Stop-Process -Force' || true
 sleep 1
-cp "$REL/pi-harness.exe" "$DEST/Pi Harness.exe"
+# Deploy under a space-free name: the Windows icon cache keys on the full
+# path, so overwriting the same file keeps stale icons; a new path misses.
+# The displayed name comes from the version resource (FileDescription),
+# not from the file name.
+cp "$REL/pi-harness.exe" "$DEST/PiHarness.exe"
 cp "$REL/WebView2Loader.dll" "$DEST/WebView2Loader.dll"
-cd "$DEST" && setsid nohup "./Pi Harness.exe" >/dev/null 2>&1 &
+cd "$DEST" && setsid nohup "./PiHarness.exe" >/dev/null 2>&1 &
 sleep 6
 echo "relaunched from local path"
