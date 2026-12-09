@@ -352,10 +352,11 @@ const BAR_SCRIPT: &str = r##"
     #piw-bar .piw-spacer { flex: 1; }
     #piw-ctl {
       display: flex; align-items: center; height: 24px; padding: 0 9px;
-      margin-right: 10px;
       border: none; border-radius: 6px; cursor: pointer;
       background: transparent;
       color: inherit; font: inherit; white-space: nowrap;
+      position: absolute; left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
     }
     #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 10%, transparent); }
     #piw-ctl.piw-muted { opacity: .7; }
