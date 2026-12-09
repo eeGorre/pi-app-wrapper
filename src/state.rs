@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use tauri::Manager;
 
-use crate::backend::{http_get, switch_model_thread, BASALT_PORT, basalt_config};
+use crate::backend::{http_get, kill_basalt, switch_model_thread, BASALT_PORT, basalt_config};
 
 pub const POLL_MS: u64 = 1000;
 
@@ -215,6 +215,16 @@ pub fn state_server(
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/max") {
                 window_op("max", Arc::clone(&hwnd));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/stop") {
+                // Stop the engine without relaunching it.
+                std::thread::spawn(|| {
+                    let _ = kill_basalt();
+                });
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/monitor") {
+                let url = format!("http://127.0.0.1:{}/", BASALT_PORT);
+                let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/hide") {
                 // Hide to tray: the tray icon appears only in this state.

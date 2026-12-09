@@ -34,20 +34,22 @@
     #piw-label .piw-speed {
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
-    #piw-confirm {
-      display: none; position: absolute; left: 50%; top: 50%;
-      transform: translate(-50%, -50%); align-items: center; gap: 8px;
-      white-space: nowrap; font-size: 13px; z-index: 1;
+    #piw-menu {
+      display: none; position: absolute; left: 50%; top: calc(100% + 4px);
+      transform: translateX(-50%); min-width: 190px; padding: 6px;
+      background: var(--pi-bg-overlay, #fff); color: var(--pi-text, #15131b);
+      border: 1px solid var(--pi-border, rgba(0, 0, 0, .08));
+      border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .14);
+      z-index: 1;
     }
-    #piw-confirm.show { display: flex; }
-    /* The strip takes the pill's centered slot while it is open. */
-    #piw-bar.confirming #piw-ctl { display: none; }
-    #piw-confirm button {
-      font: inherit; border: none; border-radius: 6px;
-      background: transparent; color: inherit; padding: 3px 10px; cursor: pointer;
+    #piw-menu.show { display: block; }
+    #piw-menu button {
+      display: block; width: 100%; text-align: left;
+      font: 13px/1.4 var(--pi-font, system-ui, sans-serif);
+      color: inherit; background: transparent; border: none; border-radius: 6px;
+      padding: 7px 12px; cursor: pointer;
     }
-    #piw-confirm button:hover { background: color-mix(in srgb, var(--pi-text) 8%, transparent); }
-    #piw-confirm button.piw-yes { color: var(--pi-accent, #7c3cff); font-weight: 500; }
+    #piw-menu button:hover { background: color-mix(in srgb, var(--pi-text) 6%, transparent); }
     .piw-wbtn {
       width: 46px; height: ${H}px; border: none; border-radius: 0;
       background: transparent; color: inherit; cursor: default; display: flex;
@@ -64,15 +66,16 @@
       '<span id="piw-label">basalt…</span>' +
     '</button>' +
     '<span class="piw-spacer"></span>' +
-    '<span id="piw-confirm">Перезапустить basalt с <b id="piw-cname"></b>?' +
-      '<button class="piw-yes" id="piw-yes">Да</button>' +
-      '<button id="piw-no">Отмена</button></span>' +
+    '<div id="piw-menu">' +
+      '<button data-act="restart">Restart</button>' +
+      '<button data-act="stop">Stop</button>' +
+      '<button data-act="monitor">Monitoring</button>' +
+    '</div>' +
     '<button class="piw-wbtn" id="piw-min" title="Свернуть"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
     '<button class="piw-wbtn" id="piw-max" title="Развернуть/восстановить"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>' +
     '<button class="piw-wbtn piw-close" id="piw-close" title="Свернуть в трей"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
 
   let state = null;
-  let pendingPack = null;
 
   // Host channel: tauri core JS is not exposed to remote pages, but the
   // IPC internals are; window operations go through core plugin commands,
@@ -86,6 +89,8 @@
       if (m === "max") await fetch("http://127.0.0.1:8505/max");
       else if (m === "min") await win("minimize");
       else if (m === "hide") await fetch("http://127.0.0.1:8505/hide");
+      else if (m === "stop") await fetch("http://127.0.0.1:8505/stop");
+      else if (m === "monitor") await fetch("http://127.0.0.1:8505/monitor");
       else if (m === "dragstart") await win("start_dragging");
       else if (m.startsWith("switch:")) {
         await fetch("http://127.0.0.1:8505/switch?pack=" + encodeURIComponent(m.slice(7)));
@@ -158,39 +163,27 @@
       }
     }
 
-    // Click on the model zone cycles to the next pack; the confirm strip
-    // (inside the bar) guards a running engine.
-    function nextPack() {
-      const packs = (state && state.packs) || [];
-      if (!packs.length) return null;
-      const cur = packs.indexOf(state.cfg_pack);
-      return packs[(cur + 1) % packs.length];
-    }
-
-    function choose(pack) {
-      if (!pack || !state) return;
-      if (state.running) {
-        pendingPack = pack;
-        $("piw-cname").textContent = pack;
-        $("piw-confirm").classList.add("show");
-        bar.classList.add("confirming");
-      } else {
-        host("switch:" + pack);
-      }
-    }
-
-    $("piw-yes").onclick = () => {
-      $("piw-confirm").classList.remove("show");
-      bar.classList.remove("confirming");
-      if (pendingPack) host("switch:" + pendingPack);
-      pendingPack = null;
+    // Click on the model zone opens the engine menu.
+    const menu = $("piw-menu");
+    const closeMenu = () => menu.classList.remove("show");
+    $("piw-ctl").onclick = (e) => {
+      e.stopPropagation();
+      menu.classList.toggle("show");
     };
-    $("piw-no").onclick = () => {
-      $("piw-confirm").classList.remove("show");
-      bar.classList.remove("confirming");
-      pendingPack = null;
-    };
-    $("piw-ctl").onclick = () => choose(nextPack());
+    menu.addEventListener("click", (e) => {
+      const act = e.target.dataset && e.target.dataset.act;
+      if (!act) return;
+      closeMenu();
+      if (act === "restart" && state) host("switch:" + state.cfg_pack);
+      else if (act === "stop") host("stop");
+      else if (act === "monitor") host("monitor");
+    });
+    document.addEventListener("click", (e) => {
+      if (!menu.contains(e.target) && e.target.id !== "piw-ctl") closeMenu();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeMenu();
+    });
     $("piw-min").onclick = () => host("min");
     $("piw-max").onclick = () => host("max");
     $("piw-close").onclick = () => host("hide");
