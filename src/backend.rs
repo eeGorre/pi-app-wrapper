@@ -1,0 +1,200 @@
+// basalt backend lifecycle: install paths, port probing, WSL bring-up of the
+// pi-web services, local HTTP probes, config rewrite and engine start/stop.
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const DEFAULT_URL: &str = "http://127.0.0.1:8504";
+pub const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
+pub const BACKEND_WAIT_SECS: u64 = 60;
+pub const BASALT_PORT: u16 = 8080;
+
+/// basalt installation root (override: `PIW_BASALT_HOME`).
+pub fn basalt_home() -> PathBuf {
+    std::env::var_os("PIW_BASALT_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"D:\AI\basalt"))
+}
+
+/// Serve config whose `models[0].model` the picker rewrites
+/// (override: `PIW_BASALT_CONFIG`).
+pub fn basalt_config() -> PathBuf {
+    std::env::var_os("PIW_BASALT_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| basalt_home().join("models").join("qwen4-35b.json"))
+}
+
+pub fn resolve_url() -> String {
+    std::env::args()
+        .nth(1)
+        .or_else(|| std::env::var("PI_WEB_URL").ok())
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_URL.to_string())
+}
+
+/// Split an http(s) URL into (host, port), applying default ports.
+pub fn url_host_port(url: &str) -> Option<(String, u16)> {
+    let (_, rest) = url.split_once("://")?;
+    let hostport = rest.split(['/', '?', '#']).next()?;
+    match hostport.split_once(':') {
+        Some((h, p)) => Some((h.to_string(), p.parse().ok()?)),
+        None => Some((
+            hostport.to_string(),
+            if url.starts_with("https") { 443 } else { 80 },
+        )),
+    }
+}
+
+pub fn port_open(host: &str, port: u16) -> bool {
+    let Ok(addrs) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    for addr in addrs {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(700)).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Antigravity-style backend lifecycle: if PI WEB is not listening, ask WSL
+/// to start its systemd user services and wait for the port. `systemctl
+/// start` on an already-active unit is a no-op, so this stays safe when the
+/// backend is merely slow to come up.
+pub fn ensure_backend(url: &str) {
+    let Some((host, port)) = url_host_port(url) else {
+        return;
+    };
+    if !LOCAL_HOSTS.contains(&host.as_str()) {
+        return;
+    }
+    if port_open(&host, port) {
+        return;
+    }
+    let script =
+        "export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user start pi-web pi-web-sessiond";
+    let mut cmd = Command::new("wsl.exe");
+    cmd.args(["--", "bash", "-lc", script]);
+    no_window(&mut cmd);
+    let _ = cmd.status();
+    let deadline = Instant::now() + Duration::from_secs(BACKEND_WAIT_SECS);
+    while Instant::now() < deadline {
+        if port_open(&host, port) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    eprintln!(
+        "pi-web did not accept connections on {}:{} within {}s",
+        host, port, BACKEND_WAIT_SECS
+    );
+}
+
+/// CREATE_NO_WINDOW for spawned console helpers.
+pub fn no_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+/// Tiny HTTP GET against the local basalt server; `None` when unreachable.
+pub fn http_get(port: u16, path: &str) -> Option<String> {
+    let addr = ("127.0.0.1", port).to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(1500)))
+        .ok()?;
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).ok()?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (_, body) = text.split_once("\r\n\r\n")?;
+    Some(body.to_string())
+}
+
+/// Rewrite `models[0].model` in the serve config (with a timestamped backup),
+/// unless the pack already matches.
+pub fn edit_config_model(pack: &str) -> std::io::Result<()> {
+    let path = basalt_config();
+    let want = format!("{pack}.basalt");
+    let text = std::fs::read_to_string(&path)?;
+    let mut v: serde_json::Value = serde_json::from_str(&text)?;
+    if v["models"][0]["model"].as_str() == Some(want.as_str()) {
+        return Ok(());
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let _ = std::fs::copy(&path, format!("{}.bak-panel-{ts}", path.display()));
+    v["models"][0]["model"] = serde_json::json!(want);
+    std::fs::write(&path, serde_json::to_string_pretty(&v)?)?;
+    Ok(())
+}
+
+pub fn kill_basalt() {
+    let mut cmd = Command::new("taskkill.exe");
+    cmd.args(["/IM", "basalt.exe", "/F", "/T"]);
+    no_window(&mut cmd);
+    let _ = cmd.status();
+    // Give the 27 GB engine time to release the port before relaunching.
+    for _ in 0..60 {
+        if !port_open("127.0.0.1", BASALT_PORT) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+pub fn launch_basalt() -> std::io::Result<()> {
+    let home = basalt_home();
+    let cfg = basalt_config();
+    let py = home.join(r".venv\Scripts\python.exe");
+    // The engine runs in its own minimized PowerShell window: when Windows
+    // routes consoles to the default terminal (Windows Terminal), the same
+    // command shows up as a tab in the already open terminal instead. When
+    // basalt exits, the wrapper exits with it and the window closes.
+    let script = format!(
+        "Set-Location '{}'; & '.\\bin\\basalt.exe' serve --config '{}' --python '{}'",
+        home.display(),
+        cfg.display(),
+        py.display()
+    );
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-WindowStyle", "Minimized", "-Command", &script]);
+    cmd.current_dir(&home);
+    cmd.spawn()?;
+    Ok(())
+}
+
+/// Model switch flow (runs off the UI thread): kill a running engine, point
+/// the config at the chosen pack, relaunch. The `switching` flag makes
+/// overlapping clicks no-ops.
+pub fn switch_model_thread(pack: String, switching: Arc<AtomicBool>) {
+    if switching.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if port_open("127.0.0.1", BASALT_PORT) {
+        kill_basalt();
+    }
+    if let Err(e) = edit_config_model(&pack) {
+        eprintln!("pi-web-app: config edit failed: {e}");
+    }
+    if let Err(e) = launch_basalt() {
+        eprintln!("pi-web-app: basalt launch failed: {e}");
+    }
+    switching.store(false, Ordering::SeqCst);
+}
