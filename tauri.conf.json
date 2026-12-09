@@ -1,0 +1,18 @@
+{
+  "productName": "Pi Web",
+  "version": "0.1.0",
+  "identifier": "dev.piweb.app",
+  "build": {},
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "assets/app.ico"
+    ]
+  }
+}

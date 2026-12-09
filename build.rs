@@ -1,18 +1,15 @@
-// Embeds assets/app.ico as the executable icon when building for
-// windows-gnu (via mingw-windres). Other targets skip this step.
+// Tauri codegen (config, icon embedding, resources) plus the WebView2Loader
+// runtime dll next to the exe: the webview2-com crate dlopen()s it at startup,
+// and we run straight from the cargo output directory without an installer.
 fn main() {
-    println!("cargo:rerun-if-changed=assets/app.ico");
+    tauri_build::build();
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_os != "windows" {
         return;
     }
 
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-
-    // WebView2Loader.dll is imported dynamically: copy it next to the built
-    // exe so the cargo output directory is directly runnable.
     let target_dir = std::env::var("CARGO_TARGET_DIR")
         .unwrap_or_else(|_| format!("{manifest_dir}/target"));
     let triple = std::env::var("TARGET").unwrap_or_default();
@@ -32,23 +29,4 @@ fn main() {
             }
         }
     }
-
-    if target_env != "gnu" {
-        return;
-    }
-
-    let ico = format!("{manifest_dir}/assets/app.ico");
-    let out_dir = std::env::var("OUT_DIR").unwrap();
-    let rc = format!("{out_dir}/app_icon.rc");
-    let obj = format!("{out_dir}/app_icon.o");
-
-    std::fs::write(&rc, format!("1 ICON \"{ico}\"\n")).unwrap();
-
-    let status = std::process::Command::new("x86_64-w64-mingw32-windres")
-        .args(["-O", "coff", "-o", &obj, &rc])
-        .status()
-        .expect("failed to run x86_64-w64-mingw32-windres; install mingw-w64 tools");
-    assert!(status.success(), "windres failed");
-
-    println!("cargo:rustc-link-arg={obj}");
 }
