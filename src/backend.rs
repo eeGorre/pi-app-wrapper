@@ -163,19 +163,31 @@ pub fn launch_basalt() -> std::io::Result<()> {
     let home = basalt_home();
     let cfg = basalt_config();
     let py = home.join(r".venv\Scripts\python.exe");
-    // The engine runs in its own minimized PowerShell window: when Windows
-    // routes consoles to the default terminal (Windows Terminal), the same
-    // command shows up as a tab in the already open terminal instead. When
-    // basalt exits, the wrapper exits with it and the window closes.
-    let script = format!(
-        "Set-Location '{}'; & '.\\bin\\basalt.exe' serve --config '{}' --python '{}'",
-        home.display(),
-        cfg.display(),
-        py.display()
-    );
-    let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-WindowStyle", "Minimized", "-Command", &script]);
+    let bin = home.join(r"bin\basalt.exe");
+    // The engine runs headless: no console window and no terminal tab is
+    // ever created (CREATE_NO_WINDOW), and its output lands in a log file
+    // under the basalt home so a failed launch stays diagnosable.
+    let log_dir = home.join("logs");
+    let _ = std::fs::create_dir_all(&log_dir);
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_dir.join("basalt-harness.log"))?;
+    let err = log.try_clone()?;
+    let mut cmd = Command::new(&bin);
+    cmd.args([
+        "serve",
+        "--config",
+        cfg.to_str().unwrap_or_default(),
+        "--python",
+        py.to_str().unwrap_or_default(),
+    ]);
     cmd.current_dir(&home);
+    cmd.stdout(std::process::Stdio::from(log));
+    cmd.stderr(std::process::Stdio::from(err));
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
     cmd.spawn()?;
     Ok(())
 }
