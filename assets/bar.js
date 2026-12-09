@@ -34,8 +34,14 @@
     #piw-label .piw-speed {
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
-    #piw-confirm { display: none; align-items: center; gap: 8px; white-space: nowrap; font-size: 13px; margin-right: 10px; }
+    #piw-confirm {
+      display: none; position: absolute; left: 50%; top: 50%;
+      transform: translate(-50%, -50%); align-items: center; gap: 8px;
+      white-space: nowrap; font-size: 13px; z-index: 1;
+    }
     #piw-confirm.show { display: flex; }
+    /* The strip takes the pill's centered slot while it is open. */
+    #piw-bar.confirming #piw-ctl { display: none; }
     #piw-confirm button {
       font: inherit; border: none; border-radius: 6px;
       background: transparent; color: inherit; padding: 3px 10px; cursor: pointer;
@@ -167,6 +173,7 @@
         pendingPack = pack;
         $("piw-cname").textContent = pack;
         $("piw-confirm").classList.add("show");
+        bar.classList.add("confirming");
       } else {
         host("switch:" + pack);
       }
@@ -174,11 +181,13 @@
 
     $("piw-yes").onclick = () => {
       $("piw-confirm").classList.remove("show");
+      bar.classList.remove("confirming");
       if (pendingPack) host("switch:" + pendingPack);
       pendingPack = null;
     };
     $("piw-no").onclick = () => {
       $("piw-confirm").classList.remove("show");
+      bar.classList.remove("confirming");
       pendingPack = null;
     };
     $("piw-ctl").onclick = () => choose(nextPack());
