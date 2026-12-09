@@ -1,14 +1,16 @@
 # Pi Harness
 
-A native Windows desktop shell for the **pi-web** agent UI with first-class
-control of the local **basalt** LLM engine. One window, no browser tabs: a
-frameless WebView2 window renders the pi-web UI served from WSL, an injected
-status bar shows the engine state and drives it, and a tray icon parks the app
-when it is "closed".
+The goal of this shell is to bring the Antigravity workflow to local models:
+the same clean, functional desktop interface, the pi harness perks (sessions,
+subagents, tools), and an inference engine (**basalt**) that starts invisibly
+in the background instead of in a terminal window.
 
-The shell is a wrapper, not a host: the pi stack (pi-web server and session
-daemon) runs independently inside WSL, and the basalt engine runs as a plain
-Windows process. Closing or quitting the harness never stops either of them.
+Concretely: a frameless WebView2 window renders the **pi-web** UI served from
+WSL; an injected status bar shows the engine state and drives it (Restart /
+Stop / Monitoring); closing the window parks the app in the tray. The shell
+is a wrapper, not a host: the pi stack runs independently inside WSL, and the
+basalt engine runs as a plain Windows process — closing or quitting the
+harness never stops either of them.
 
 ## What it is made of
 
