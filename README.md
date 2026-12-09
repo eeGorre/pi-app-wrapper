@@ -15,22 +15,22 @@ Windows process. Closing or quitting the harness never stops either of them.
 - [pi-web](https://github.com/jmfederico/pi-web) — the agent UI this window
   renders (npm package `@jmfederico/pi-web`).
 - [basalt](https://github.com/jesdga95/basalt) — the local LLM engine the bar
-  monitors and controls.
+  monitors and drives.
 - [Tauri](https://tauri.app) — the native window framework the shell is built
   on; WebView2 comes with Windows/Edge.
 
 ## What it is made of
 
-- **pi-web UI** (`@jmfederico/pi-web`) served from WSL at `ui_url`
-  (default `http://127.0.0.1:8504`). WSL2 mirrored networking makes the WSL
-  loopback reachable from Windows.
-- **basalt engine**: a Windows console process that serves the model on
-  `basalt_port` (default `8080`). It is launched headless — no console window,
-  no terminal tab — with stdout/stderr appended to `<basalt home>/logs/
-  basalt-harness.log`.
-- **This shell** (Tauri 2): the frameless window, the status bar, the tray,
-  the engine lifecycle and a small local HTTP surface on `state_port`
-  (default `8505`) that the injected bar script talks to.
+- **[pi-web](https://github.com/jmfederico/pi-web)** UI (`@jmfederico/pi-web`)
+  served from WSL at `ui_url` (default `http://127.0.0.1:8504`). WSL2 mirrored
+  networking makes the WSL loopback reachable from Windows.
+- **[basalt](https://github.com/jesdga95/basalt)** engine: a Windows console
+  process that serves the model on `basalt_port` (default `8080`). It is
+  launched headless — no console window, no terminal tab — with stdout/stderr
+  appended to `<basalt home>/logs/basalt-harness.log`.
+- **This shell** ([Tauri](https://tauri.app) 2): the frameless window, the
+  status bar, the tray, the engine lifecycle and a small local HTTP surface on
+  `state_port` (default `8505`) that the injected bar script talks to.
 
 ## The status bar
 
