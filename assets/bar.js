@@ -127,7 +127,9 @@
       let muted = false;
       if (state.running && !state.loading && state.loaded) {
         name = state.model || "?";
-        speed = state.speed ? fmtSpeed(state.speed) + " tok/s" : "idle";
+        speed = state.speed
+          ? fmtSpeed(state.speed) + " tok/s" + (state.generating ? "" : " · idle")
+          : "idle";
       } else if (state.loading) {
         speed = "загрузка модели…";
       } else if (state.running && !state.loaded) {

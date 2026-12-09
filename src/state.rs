@@ -75,19 +75,18 @@ pub fn poll_loop(state: Shared) {
                     snap.model = m.to_string();
                 }
                 snap.generating = v["live"]["state"].as_str().unwrap_or("idle") != "idle";
-                // Only report a speed while something actually runs;
-                // requests[] keeps finished entries with their own
-                // decode stats, which is not the current rate.
-                let active = v["live"]["slots"]["active"].as_i64().unwrap_or(0) > 0
-                    || v["engine"]["running"].as_i64().unwrap_or(0) > 0;
-                snap.speed = if active {
-                    v["live"]["tok_s"].as_f64().or_else(|| {
-                        v["requests"].as_array().and_then(|arr| {
-                            arr.last().and_then(|r| r["decode_tok_s"].as_f64())
-                        })
-                    })
+                // Mirror the stats page Speed card exactly: the live 2 s
+                // window while generating, otherwise the newest finished
+                // request's decode rate (requests[] is newest-first).
+                let live_tok = v["live"]["tok_s"].as_f64().filter(|x| *x > 0.0);
+                let last_decode = v["requests"].as_array().and_then(|arr| {
+                    arr.iter()
+                        .find_map(|r| r["decode_tok_s"].as_f64().filter(|x| *x > 0.0))
+                });
+                snap.speed = if snap.generating {
+                    live_tok.or(last_decode)
                 } else {
-                    None
+                    last_decode
                 };
             }
         }

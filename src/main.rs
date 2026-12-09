@@ -101,7 +101,7 @@ fn main() {
                 .icon(icon)
                 .tooltip("Pi Harness")
                 .menu(&tray_menu)
-                .menu_on_left_click(false)
+                .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "open" => show_main(app),
                     // Quit stops the harness only; the pi stack is independent.
