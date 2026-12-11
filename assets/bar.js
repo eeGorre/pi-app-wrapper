@@ -65,7 +65,7 @@
   const BAR_HTML =
     '<img class="piw-logo" alt="" src="' + LOGO + '">' +
     '<div id="piw-ctlwrap">' +
-    '<button id="piw-ctl" title="basalt: выбор модели">' +
+    '<button id="piw-ctl">' +
       '<span id="piw-label">basalt…</span>' +
     '</button>' +
     '<div id="piw-menu">' +
@@ -75,9 +75,9 @@
     '</div>' +
     '</div>' +
     '<span class="piw-spacer"></span>' +
-    '<button class="piw-wbtn" id="piw-min" title="Свернуть"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
-    '<button class="piw-wbtn" id="piw-max" title="Развернуть/восстановить"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>' +
-    '<button class="piw-wbtn piw-close" id="piw-close" title="Свернуть в трей"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
+    '<button class="piw-wbtn" id="piw-min"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
+    '<button class="piw-wbtn" id="piw-max"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9"/></svg></button>' +
+    '<button class="piw-wbtn piw-close" id="piw-close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>';
 
   let state = null;
 
