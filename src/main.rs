@@ -92,14 +92,14 @@ fn main() {
             let open_item = tauri::menu::MenuItem::with_id(
                 app.handle(),
                 "open",
-                "Open Pi Harness",
+                "Expand",
                 true,
                 None::<&str>,
             )?;
             let quit_item = tauri::menu::MenuItem::with_id(
                 app.handle(),
                 "quit",
-                "Quit Pi Harness",
+                "Close",
                 true,
                 None::<&str>,
             )?;
