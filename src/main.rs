@@ -8,6 +8,7 @@
 
 mod backend;
 mod state;
+mod update;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -40,6 +41,7 @@ fn main() {
     };
     let state: Shared = Arc::new(std::sync::Mutex::new(state::BarState::default()));
     let switching = Arc::new(AtomicBool::new(false));
+    let updating = Arc::new(AtomicBool::new(false));
     let hwnd: Hwnd = Arc::new(std::sync::Mutex::new(None));
 
     tauri::Builder::default()
@@ -55,10 +57,11 @@ fn main() {
             {
                 let s = Arc::clone(&state);
                 let sw = switching.clone();
+                let up = updating.clone();
                 let h = Arc::clone(&hwnd);
                 let ah = app.handle().clone();
                 let scfg = cfg.clone();
-                std::thread::spawn(move || state_server(s, sw, h, ah, scfg));
+                std::thread::spawn(move || state_server(s, sw, up, h, ah, scfg));
             }
             {
                 let s = Arc::clone(&state);

@@ -13,6 +13,7 @@ use crate::backend::{
     AppConfig, http_get, kill_basalt, launch_basalt, launch_error_tail, port_open,
     switch_model_thread,
 };
+use crate::update::{check_sync, start_install};
 
 pub const POLL_MS: u64 = 1000;
 
@@ -29,6 +30,9 @@ pub struct BarState {
     pub(crate) running: bool,
     pub(crate) generating: bool,
     pub(crate) speed: Option<f64>,
+    pub(crate) version: String,
+    /// Live text of the background engine update, shown by the bar.
+    pub(crate) update_status: String,
 }
 pub type Shared = Arc<Mutex<BarState>>;
 
@@ -86,6 +90,9 @@ pub fn poll_loop(state: Shared, basalt_port: u16, cfg_path: std::path::PathBuf) 
                 if let Some(m) = v["engine"]["model"].as_str() {
                     snap.model = m.to_string();
                 }
+                if let Some(vv) = v["engine"]["version"].as_str() {
+                    snap.version = vv.to_string();
+                }
                 snap.generating = v["live"]["state"].as_str().unwrap_or("idle") != "idle";
                 // Mirror the stats page Speed card exactly: the live 2 s
                 // window while generating, otherwise the newest finished
@@ -107,7 +114,13 @@ pub fn poll_loop(state: Shared, basalt_port: u16, cfg_path: std::path::PathBuf) 
                 snap.model = a;
             }
         }
-        *state.lock().unwrap() = snap.clone();
+        {
+            let mut guard = state.lock().unwrap();
+            // update_status belongs to the background updater; carry it
+            // forward so refreshing the engine snapshot never erases it.
+            snap.update_status = guard.update_status.clone();
+            *guard = snap.clone();
+        }
         thread::sleep(Duration::from_millis(POLL_MS));
     }
 }
@@ -185,6 +198,7 @@ pub fn window_op(op: &str, hwnd: Hwnd) {
 pub fn state_server(
     state: Shared,
     switching: Arc<AtomicBool>,
+    updating: Arc<AtomicBool>,
     hwnd: Hwnd,
     app: tauri::AppHandle,
     cfg: AppConfig,
@@ -200,6 +214,7 @@ pub fn state_server(
         };
         let state = Arc::clone(&state);
         let switching = Arc::clone(&switching);
+        let updating = Arc::clone(&updating);
         let hwnd = Arc::clone(&hwnd);
         let app = app.clone();
         let scfg = cfg.clone();
@@ -295,6 +310,25 @@ pub fn state_server(
                 let url = format!("http://127.0.0.1:{}/", cfg.basalt_port);
                 let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/check") {
+                // Check-only, run inline: the returned text is applied by the
+                // page straight from the fetch, so the outcome never waits on
+                // a poll. The user triggers this by clicking "Check updates".
+                let st = Arc::clone(&state);
+                let scfg = scfg.clone();
+                let text = check_sync(&st, &scfg);
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    text.len(),
+                    text
+                )
+            } else if target.starts_with("/update") {
+                // Install (user confirmed via the segment): download, swap, relaunch.
+                let st = Arc::clone(&state);
+                let up = Arc::clone(&updating);
+                let scfg = scfg.clone();
+                start_install(st, up, scfg);
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/hide") {
                 // Hide to tray: the tray icon appears only in this state.
                 if let Some(win) = app.get_webview_window("main") {
@@ -303,6 +337,38 @@ pub fn state_server(
                 if let Some(tray) = app.tray_by_id("main-tray") {
                     let _ = tray.set_visible(true);
                 }
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/flog") {
+                // Passive freeze recorder (bar.js freezeWatch): append one
+                // event line next to the exe so rare freezes can be read
+                // back without having to catch them by hand.
+                let q = |key: &str| {
+                    target
+                        .split(&format!("{key}="))
+                        .nth(1)
+                        .and_then(|s| s.split('&').next())
+                        .map(pct_decode)
+                        .unwrap_or_default()
+                };
+                let dir = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                    .unwrap_or_else(std::env::temp_dir);
+                let ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let line = format!(
+                    "{ms} kind={} dur_ms={} extra={}\n",
+                    q("kind"),
+                    q("dur"),
+                    q("extra")
+                );
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("wrapper-freeze.log"))
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else {
                 "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".to_string()

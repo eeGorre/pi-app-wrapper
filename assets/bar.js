@@ -23,11 +23,11 @@
     }
     #piw-ctl {
       display: flex; align-items: center; height: 24px; padding: 0 9px;
-      border: none; border-radius: 6px; cursor: pointer;
+      border: none; border-radius: 10px; cursor: pointer;
       background: transparent;
       color: inherit; font: inherit; white-space: nowrap;
     }
-    #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text) 10%, transparent); }
+    #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text, #15131b) 8%, transparent); }
     #piw-ctl.piw-muted { opacity: .7; }
     #piw-label .piw-name {
       font-weight: 500;
@@ -37,21 +37,78 @@
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
     #piw-menu {
-      display: none; position: absolute; top: calc(100% + 6px);
-      left: 0; width: 100%; box-sizing: border-box; padding: 4px;
-      background: #fff; color: #202124;
-      border-radius: 8px;
-      box-shadow: 0 4px 16px rgba(60, 64, 67, .16), 0 1px 3px rgba(60, 64, 67, .10);
-      z-index: 1;
+      display: none; position: absolute; top: 3px;
+      left: 0; right: 0; margin-left: auto; margin-right: auto;
+      width: min(260px, calc(100vw - 24px)); box-sizing: border-box;
+      padding: 0 0 6px;
+      background: var(--pi-bg, #f7f1e6); color: var(--pi-text, #15131b);
+      border: 1px solid var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent));
+      border-radius: 14px; overflow: hidden;
+      box-shadow: 0 12px 40px var(--pi-shadow, rgba(0, 0, 0, .18)),
+                  0 2px 8px var(--pi-shadow, rgba(0, 0, 0, .10));
+      z-index: 2;
     }
     #piw-menu.show { display: block; }
-    #piw-menu button {
-      display: block; width: 100%; text-align: left;
-      font: 400 13px/1.35 var(--pi-font, system-ui, sans-serif);
-      color: #202124; background: transparent; border: none; border-radius: 6px;
-      padding: 5px 10px; cursor: pointer; white-space: nowrap;
+    /* Morph: the panel grows out of the pill; content reveals with it. */
+    #piw-mhdr, .piw-sect, #piw-menu button, #piw-upd {
+      transition: opacity 110ms ease, transform 110ms ease;
     }
-    #piw-menu button:hover { background: #f1f3f4; }
+    #piw-menu.piw-enter #piw-mhdr,
+    #piw-menu.piw-enter .piw-sect,
+    #piw-menu.piw-enter button,
+    #piw-menu.piw-enter #piw-upd {
+      opacity: 0; transform: translateY(6px);
+    }
+    #piw-menu.piw-closing #piw-mhdr,
+    #piw-menu.piw-closing .piw-sect,
+    #piw-menu.piw-closing button,
+    #piw-menu.piw-closing #piw-upd {
+      opacity: 0; transition: opacity 80ms ease;
+    }
+    /* Header row sits at title-bar level; the separator lands exactly
+       where the window header ends. Text size matches the pill label. */
+    #piw-mhdr {
+      height: calc(${H}px - 4px); display: flex; align-items: center; justify-content: center;
+      padding: 0 14px;
+      background: var(--pi-selection-bg, #eaeaea);
+      font-weight: 500;
+      color: color-mix(in srgb, var(--pi-text, #15131b) 82%, transparent);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      border-bottom: 1px solid var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent));
+    }
+    .piw-sect {
+      padding: 7px 10px 5px;
+      font: 600 11px/1 var(--pi-font, system-ui, sans-serif);
+      letter-spacing: .04em;
+      color: var(--pi-muted, color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent));
+    }
+    #piw-menu button {
+      display: flex; align-items: center; gap: 11px;
+      width: 100%; text-align: left;
+      font: 400 13px/1.3 var(--pi-font, system-ui, sans-serif);
+      color: var(--pi-text, #15131b); background: transparent; border: none;
+      border-radius: 0;
+      padding: 8px 10px; cursor: pointer; white-space: nowrap;
+    }
+    #piw-menu button:hover { background: var(--pi-surface-hover, color-mix(in srgb, var(--pi-text, #15131b) 10%, transparent)); }
+    #piw-menu button svg {
+      width: 16px; height: 16px; flex: none;
+      stroke: var(--pi-muted, #626262); stroke-width: 2; fill: none;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    #piw-menu button:hover svg { stroke: var(--pi-text, #15131b); }
+    #piw-upd {
+      display: none; padding: 7px 10px 5px; margin: 4px 6px 0;
+      border-top: 1px solid var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent));
+      white-space: nowrap;
+      font: 400 12px/1.4 var(--pi-font, system-ui, sans-serif);
+      color: var(--pi-muted, color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent));
+    }
+    #piw-upd.piw-upd-click {
+      cursor: pointer;
+      color: var(--pi-accent, #0969da);
+    }
+    #piw-upd.piw-upd-click:hover { text-decoration: underline; }
     .piw-wbtn {
       width: 46px; height: ${H}px; border: none; border-radius: 0;
       background: transparent; color: inherit; cursor: default; display: flex;
@@ -66,13 +123,17 @@
     '<img class="piw-logo" alt="" src="' + LOGO + '">' +
     '<div id="piw-ctlwrap">' +
     '<button id="piw-ctl">' +
-      '<span id="piw-label">basalt…</span>' +
+      '<span id="piw-label">Basalt…</span>' +
     '</button>' +
-    '<div id="piw-menu">' +
-      '<button data-act="restart">Restart</button>' +
-      '<button data-act="stop">Stop</button>' +
-      '<button data-act="monitor">Monitoring</button>' +
     '</div>' +
+    '<div id="piw-menu">' +
+      '<div id="piw-mhdr"></div>' +
+      '<div class="piw-sect" id="piw-eng">Engine</div>' +
+      '<button data-act="stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>' +
+      '<button data-act="restart"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Restart</button>' +
+      '<button data-act="monitor"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Monitoring</button>' +
+      '<button data-act="check"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Check updates</button>' +
+      '<div id="piw-upd"></div>' +
     '</div>' +
     '<span class="piw-spacer"></span>' +
     '<button class="piw-wbtn" id="piw-min"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>' +
@@ -97,6 +158,8 @@
       else if (m === "start") await fetch(HOST + "/start");
       else if (m === "stop") await fetch(HOST + "/stop");
       else if (m === "monitor") await fetch(HOST + "/monitor");
+      else if (m === "check") await fetch(HOST + "/check");
+      else if (m === "update") await fetch(HOST + "/update");
       else if (m === "dragstart") await win("start_dragging");
       else if (m.startsWith("switch:")) {
         await fetch(HOST + "/switch?pack=" + encodeURIComponent(m.slice(7)));
@@ -130,17 +193,26 @@
       '<span class="piw-name"></span><span class="piw-speed"></span>';
     const nameEl = label.querySelector(".piw-name");
     const speedEl = label.querySelector(".piw-speed");
+    const mhdrEl = $("piw-mhdr");
     const logo = bar.querySelector(".piw-logo");
     let prevName = null;
     let prevSpeed = null;
     let prevMuted = null;
     let prevOk = null;
+    let prevUpd = null;
+    let updShown = false;
+    let prevUpdShown = null;
+    let prevUpdClick = null;
+    let updText = null;
+    let updResult = null;
+    const engEl = $("piw-eng");
+    let prevEng = null;
 
     function render() {
       if (!state) return;
       const ctl = $("piw-ctl");
-      let name = "basalt";
-      let speed = "остановлен";
+      let name = "Basalt";
+      let speed = "stopped";
       let muted = false;
       if (state.running && !state.loading && state.loaded) {
         name = state.model || "?";
@@ -148,12 +220,17 @@
           ? fmtSpeed(state.speed) + " tok/s" + (state.generating ? "" : " · idle")
           : "idle";
       } else if (state.loading) {
-        speed = "загрузка модели…";
+        speed = "loading model…";
       } else if (state.running && !state.loaded) {
-        speed = "не загружен";
+        speed = "not loaded";
         muted = true;
       } else {
         muted = true;
+      }
+      const upd = updText !== null ? updText : (state.update_status || "");
+      if (upd && updActive(upd)) {
+        speed = upd;
+        muted = false;
       }
       if (state.launch_error) {
         speed = state.launch_error;
@@ -162,6 +239,20 @@
       if (name !== prevName) { nameEl.textContent = name; prevName = name; }
       const speedText = " · " + speed;
       if (speedText !== prevSpeed) { speedEl.textContent = speedText; prevSpeed = speedText; }
+      mhdrEl.textContent = name + speedText;
+      const eng = "Basalt" + (state.version ? " v" + state.version : "");
+      if (eng !== prevEng) { engEl.textContent = eng; prevEng = eng; }
+      if (upd !== prevUpd || updShown !== prevUpdShown) {
+        updEl.textContent = upd;
+        updEl.style.display = updShown && upd ? "block" : "none";
+        const clickable = upd.startsWith("Update available");
+        if (clickable !== prevUpdClick) {
+          updEl.classList.toggle("piw-upd-click", clickable);
+          prevUpdClick = clickable;
+        }
+        prevUpd = upd;
+        prevUpdShown = updShown;
+      }
       if (muted !== prevMuted) {
         ctl.classList.toggle("piw-muted", muted);
         prevMuted = muted;
@@ -173,9 +264,146 @@
       }
     }
 
-    // Click on the model zone opens the engine menu.
+    // Click on the model zone opens the engine menu. The panel morphs out
+    // of the pill: its box grows from the pill's rect to the panel's rect.
     const menu = $("piw-menu");
-    const closeMenu = () => menu.classList.remove("show");
+    const ctl = $("piw-ctl");
+    const REDUCED =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const EASE_OUT = "cubic-bezier(.2, 0, 0, 1)";
+    const EASE_IN = "cubic-bezier(.3, 0, .8, .4)";
+
+    function pillRectInBar() {
+      const B = $("piw-bar").getBoundingClientRect();
+      const P = ctl.getBoundingClientRect();
+      return {
+        B,
+        pill: { top: P.top - B.top, left: P.left - B.left, width: P.width, height: P.height },
+      };
+    }
+    function setMenuBox(r, transition) {
+      menu.style.transition = transition;
+      menu.style.top = r.top + "px";
+      menu.style.left = r.left + "px";
+      menu.style.right = "auto";
+      menu.style.marginLeft = "0";
+      menu.style.marginRight = "0";
+      menu.style.width = r.width + "px";
+      menu.style.height = r.height + "px";
+    }
+    function clearMenuBox() {
+      menu.style.transition = "";
+      menu.style.top = "";
+      menu.style.left = "";
+      menu.style.right = "";
+      menu.style.marginLeft = "";
+      menu.style.marginRight = "";
+      menu.style.width = "";
+      menu.style.height = "";
+      menu.style.overflow = "";
+      menu.style.backgroundColor = "";
+    }
+    function openMenu() {
+      // The check-result segment stays hidden until the user asks for it.
+      updShown = false;
+      updEl.style.display = "none";
+      ctl.classList.add("piw-open");
+      if (REDUCED) {
+        menu.classList.add("show");
+        return;
+      }
+      const { B, pill } = pillRectInBar();
+      menu.classList.add("show", "piw-enter");
+      menu.style.overflow = "hidden";
+      menu.style.height = "auto";
+      const F = menu.getBoundingClientRect();
+      const fin = { top: F.top - B.top, left: F.left - B.left, width: F.width, height: F.height };
+      setMenuBox(pill, "none");
+      menu.style.backgroundColor = getComputedStyle(ctl).backgroundColor;
+      void menu.offsetWidth;
+      menu.classList.remove("piw-enter");
+      const t = "top 150ms " + EASE_OUT + ", left 150ms " + EASE_OUT +
+        ", width 150ms " + EASE_OUT + ", height 150ms " + EASE_OUT +
+        ", background-color 150ms " + EASE_OUT;
+      setMenuBox(fin, t);
+      menu.style.backgroundColor = "var(--pi-bg, #f7f1e6)";
+      clearTimeout(menu._morphT);
+      menu._morphT = setTimeout(clearMenuBox, 170);
+    }
+    function closeMenu() {
+      ctl.classList.remove("piw-open");
+      if (!menu.classList.contains("show") || menu.classList.contains("piw-closing")) return;
+      if (REDUCED) {
+        menu.classList.remove("show");
+        return;
+      }
+      clearTimeout(menu._morphT);
+      const { B, pill } = pillRectInBar();
+      const F = menu.getBoundingClientRect();
+      const fin = { top: F.top - B.top, left: F.left - B.left, width: F.width, height: F.height };
+      const pillBg = getComputedStyle(ctl).backgroundColor;
+      setMenuBox(fin, "none");
+      void menu.offsetWidth;
+      menu.classList.add("piw-closing");
+      const t = "top 100ms " + EASE_IN + ", left 100ms " + EASE_IN +
+        ", width 100ms " + EASE_IN + ", height 100ms " + EASE_IN +
+        ", background-color 100ms " + EASE_IN;
+      setMenuBox(pill, t);
+      menu.style.backgroundColor = pillBg;
+      menu._morphT = setTimeout(() => {
+        menu.classList.remove("show", "piw-closing");
+        clearMenuBox();
+      }, 120);
+    }
+
+    // The background engine update writes its progress into
+    // state.update_status: the label shows it while the work runs, the menu
+    // row keeps the last line until the next Update click.
+    const updEl = $("piw-upd");
+    const UPD_ACTIVE = ["Checking", "Downloading", "Extracting", "Installing", "Restarting"];
+    const updActive = (s) => UPD_ACTIVE.some((p) => s.startsWith(p));
+    // Clicking the "Update available" segment starts the download+install.
+    updEl.addEventListener("click", () => {
+      if (updResult && updResult.startsWith("Update available")) {
+        updText = null;
+        updResult = null;
+        host("update");
+      }
+    });
+    // Hover-driven menu: hovering the pill opens it, and moving the cursor
+    // off both the pill and the panel closes it. The small grace period lets
+    // the pointer travel between the two and the open morph finish before a
+    // close is committed.
+    let hoverPill = false;
+    let hoverMenu = false;
+    let hoverCloseT = null;
+    const hoverMaybeClose = () => {
+      clearTimeout(hoverCloseT);
+      hoverCloseT = setTimeout(() => {
+        if (!hoverPill && !hoverMenu && menu.classList.contains("show")) {
+          closeMenu();
+        }
+      }, 100);
+    };
+    ctl.addEventListener("mouseenter", () => {
+      hoverPill = true;
+      clearTimeout(hoverCloseT);
+      const active = state && (state.running || state.loading);
+      if (active && !menu.classList.contains("show")) openMenu();
+    });
+    ctl.addEventListener("mouseleave", () => {
+      hoverPill = false;
+      hoverMaybeClose();
+    });
+    menu.addEventListener("mouseenter", () => {
+      hoverMenu = true;
+      clearTimeout(hoverCloseT);
+    });
+    menu.addEventListener("mouseleave", () => {
+      hoverMenu = false;
+      hoverMaybeClose();
+    });
+
     $("piw-ctl").onclick = (e) => {
       e.stopPropagation();
       // Inactive engine: the click is a launch attempt, not a menu.
@@ -184,11 +412,34 @@
         host("start");
         return;
       }
-      menu.classList.toggle("show");
+      // Active engine: hover opens the menu; a click only makes sure it is
+      // open (for touch/tap). Moving the cursor away is what closes it.
+      if (!menu.classList.contains("show")) openMenu();
     };
     menu.addEventListener("click", (e) => {
-      const act = e.target.dataset && e.target.dataset.act;
+      const btn = e.target.closest && e.target.closest("button");
+      const act = btn && btn.dataset.act;
       if (!act) return;
+      if (act === "check") {
+        // Event-driven: show "Checking…" now, then apply the server's answer
+        // straight from the fetch — the outcome never waits on a poll.
+        updShown = true;
+        updText = "Checking…";
+        render();
+        fetch(HOST + "/check")
+          .then((r) => r.text())
+          .then((text) => {
+            updText = text;
+            updResult = text;
+            render();
+          })
+          .catch(() => {
+            updText = "Check failed";
+            updResult = null;
+            render();
+          });
+        return;
+      }
       closeMenu();
       if (act === "restart" && state) host("switch:" + state.cfg_pack);
       else if (act === "stop") host("stop");
@@ -213,22 +464,27 @@
     // The loop is entered at the current pointer position, so the window
     // does not jump.
     let dragPending = null;
-    const dragMove = (e) => {
-      if (!dragPending) return;
-      const dx = e.clientX - dragPending.x;
-      const dy = e.clientY - dragPending.y;
-      if (dx * dx + dy * dy > 25) {
-        dragPending = null;
-        window.removeEventListener("mousemove", dragMove, true);
-        window.removeEventListener("mouseup", dragEnd, true);
-        host("dragstart");
-      }
-    };
-    const dragEnd = () => {
+    const dragCleanup = () => {
       dragPending = null;
       window.removeEventListener("mousemove", dragMove, true);
       window.removeEventListener("mouseup", dragEnd, true);
     };
+    const dragMove = (e) => {
+      if (!dragPending) return;
+      // Stale press: the left button is no longer down (the mouseup was
+      // missed — pointer released outside the window, alt-tab, a notification
+      // stealing focus). Drop the pending press instead of firing a phantom
+      // drag, which can wedge the system move loop and leave the window
+      // undraggable.
+      if (!(e.buttons & 1)) { dragCleanup(); return; }
+      const dx = e.clientX - dragPending.x;
+      const dy = e.clientY - dragPending.y;
+      if (dx * dx + dy * dy > 25) {
+        dragCleanup();
+        host("dragstart");
+      }
+    };
+    const dragEnd = () => dragCleanup();
     bar.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
       if (e.target.closest("#piw-ctl, .piw-wbtn, #piw-confirm")) return;
@@ -237,6 +493,51 @@
       window.addEventListener("mousemove", dragMove, true);
       window.addEventListener("mouseup", dragEnd, true);
     });
+    // A press abandoned by focus loss must not linger and turn into a drag
+    // on the next hover over the bar.
+    window.addEventListener("blur", () => { if (dragPending) dragCleanup(); });
+
+    // Passive freeze recorder: logs main-thread stalls (heartbeat gap, long
+    // task) and frame-presentation gaps (rAF) to the host. Rare random
+    // freezes then show up in wrapper-freeze.log on their own — no need to
+    // catch them by hand. hb-gap/longtask => main thread was blocked;
+    // raf-gap without those => the compositor/GPU stalled while JS was fine.
+    (function freezeWatch() {
+      const send = (kind, dur, extra) => {
+        try {
+          fetch(
+            HOST + "/flog?kind=" + encodeURIComponent(kind) +
+              "&dur=" + Math.round(dur) +
+              "&extra=" + encodeURIComponent(extra || ""),
+            { keepalive: true },
+          ).catch(() => {});
+        } catch (e) { /* host not up yet */ }
+      };
+      let last = performance.now();
+      setInterval(() => {
+        const now = performance.now();
+        const gap = now - last;
+        last = now;
+        if (gap > 400) send("hb-gap", gap, "");
+      }, 100);
+      try {
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) {
+            if (e.duration > 400) {
+              const a = e.attribution || {};
+              send("longtask", e.duration, (a.containerType || "?") + ":" + (a.name || "?"));
+            }
+          }
+        }).observe({ entryTypes: ["longtask"] });
+      } catch (e) { /* Long Task API not supported */ }
+      let prevFrame = 0;
+      const tick = (t) => {
+        if (prevFrame && t - prevFrame > 300) send("raf-gap", t - prevFrame, "");
+        prevFrame = t;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    })();
 
     // Double click on empty bar space toggles maximize/restore, like the
     // native caption does.
