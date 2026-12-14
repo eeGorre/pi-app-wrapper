@@ -14,10 +14,17 @@
   // hardcoded translucent bars re-skins the whole page. The theme arrives
   // as #piw-theme=<json> in the frame URL, set by the top document.
   function statsTheme() {
-    const m = /piw-theme=([^&]+)/.exec(location.hash);
-    if (!m) return;
+    let raw = (/piw-theme=([^&]+)/.exec(location.hash) || [])[1];
+    if (raw) {
+      // Keep the palette for basalt's own page links: Console / Requests /
+      // Chat are real paths, so the hash dies when the frame follows them.
+      try { sessionStorage.setItem("piw-theme", raw); } catch (e) {}
+    } else {
+      try { raw = sessionStorage.getItem("piw-theme"); } catch (e) {}
+    }
+    if (!raw) return;
     let t;
-    try { t = JSON.parse(decodeURIComponent(m[1])); } catch (e) { return; }
+    try { t = JSON.parse(decodeURIComponent(raw)); } catch (e) { return; }
     const safe = (s) => String(s == null ? "" : s).replace(/[;{}<>@]/g, "");
     const css =
       ":root{color-scheme:" + safe(t.sc) + ";" +
