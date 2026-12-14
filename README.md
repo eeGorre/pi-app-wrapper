@@ -6,8 +6,9 @@ subagents, tools), and an inference engine (**basalt**) that starts invisibly
 in the background instead of in a terminal window.
 
 Concretely: a frameless WebView2 window renders the **pi-web** UI served from
-WSL; an injected status bar shows the engine state and drives it (Restart /
-Stop / Monitoring); closing the window parks the app in the tray. The shell
+WSL; an injected status bar shows the engine state, drives it (Restart /
+Stop) and switches between two tabs (chat / engine stats); closing the
+window parks the app in the tray. The shell
 is a wrapper, not a host: the pi stack runs independently inside WSL, and the
 basalt engine runs as a plain Windows process — closing or quitting the
 harness never stops either of them.
@@ -38,10 +39,12 @@ active pi-web theme and carries:
   the newest finished request's decode rate. The model name is pulled from the
   basalt serve config (`models[0].alias`) and overridden by the engine's
   `/metrics` while it runs.
-- an **engine menu** opened by clicking the model pill (Restart / Stop /
-  Monitoring). Restart kills and relaunches the engine with the current pack;
-  Stop kills it without relaunching; Monitoring opens the basalt stats page in
-  the default browser.
+- an **engine menu** opened by clicking the model pill (Restart / Stop).
+  Restart kills and relaunches the engine with the current pack; Stop kills
+  it without relaunching.
+- two **tabs** at the left edge of the bar: the pi logo shows the pi-web
+  page, the pulse icon shows the basalt stats page embedded in the window
+  (an iframe over the page; it reloads whenever the engine comes up).
 - the **window controls** (minimize / maximize / close). Close parks the app
   in the tray; the tray icon exists only in that state. The bar background
   drags the window natively.
@@ -84,7 +87,7 @@ fall back to the defaults below, so an empty config still boots:
 | `basalt_exe` | Engine executable. Its `<home>/bin/` parent is the install root; the venv python (`<home>/.venv/Scripts/python.exe`) and the log dir (`<home>/logs/`) are derived from it. |
 | `basalt_config` | Serve config whose `models[0].model` a pack switch rewrites and whose `models[0].alias` seeds the model name. |
 | `basalt_port` | Port of the basalt HTTP API (`/health`, `/metrics`, `/v1`). |
-| `state_port` | Port of the shell's local bar surface (`/state`, `/switch`, `/max`, `/stop`, `/monitor`, `/hide`). |
+| `state_port` | Port of the shell's local bar surface (`/state`, `/switch`, `/max`, `/stop`, `/hide`). |
 | `ui_url` | pi-web UI URL opened in the window. |
 
 ## Build and run (from WSL)

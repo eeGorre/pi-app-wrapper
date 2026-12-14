@@ -18,6 +18,44 @@
     }
     #piw-bar .piw-logo { width: 18px; height: 18px; flex: none; display: block; }
     #piw-bar .piw-spacer { flex: 1; }
+    /* The two tabs: the pi logo shows the pi-web page, the pulse shows the
+       embedded basalt stats page. The active tab keeps full color, the
+       inactive one dims. */
+    #piw-tabs {
+      display: flex; align-items: center; gap: 3px; flex: none;
+      -webkit-app-region: no-drag;
+    }
+    #piw-tabs .piw-tab {
+      width: 26px; height: 26px; padding: 0; border: none; border-radius: 8px;
+      background: transparent; cursor: pointer; display: flex;
+      align-items: center; justify-content: center; flex: none;
+      -webkit-app-region: no-drag;
+    }
+    #piw-tabs .piw-tab:hover { background: color-mix(in srgb, var(--pi-text, #15131b) 8%, transparent); }
+    #piw-tabs .piw-tab svg {
+      width: 15px; height: 15px; flex: none;
+      stroke: var(--pi-muted, #626262); stroke-width: 2; fill: none;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    #piw-tabs .piw-tab:not(.piw-on) { opacity: .45; }
+    #piw-tabs .piw-tab.piw-on svg { stroke: var(--pi-text, #15131b); }
+    /* Monitoring tab: the basalt stats page lives in this iframe below the
+       bar. It sits under the bar's z-index and above the page. While the
+       engine is down the iframe hides and the placeholder shows. */
+    #piw-stats {
+      position: fixed; top: ${H}px; left: 0; right: 0; bottom: 0;
+      z-index: 2147483000; background: var(--pi-bg, #f7f1e6); display: none;
+    }
+    #piw-stats.show { display: block; }
+    #piw-stats iframe { width: 100%; height: 100%; border: 0; display: none; }
+    #piw-stats.piw-stats-live iframe { display: block; }
+    #piw-stats .piw-stats-off {
+      position: absolute; inset: 0; display: none;
+      align-items: center; justify-content: center;
+      font: 500 13px/1.5 var(--pi-font, system-ui, sans-serif);
+      color: var(--pi-muted, color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent));
+    }
+    #piw-stats:not(.piw-stats-live) .piw-stats-off { display: flex; }
     #piw-ctlwrap {
       position: absolute; left: 50%; top: 50%;
       transform: translate(-50%, -50%);
@@ -141,8 +179,13 @@
     .piw-wbtn.piw-close:hover { background: #c42b1c; color: #fff; }
     .piw-wbtn svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 1; fill: none; }
   `;
+  const PULSE =
+    '<svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>';
   const BAR_HTML =
-    '<img class="piw-logo" alt="" src="' + LOGO + '">' +
+    '<div id="piw-tabs">' +
+    '<button class="piw-tab piw-on" id="piw-tab-chat"><img class="piw-logo" alt="" src="' + LOGO + '"></button>' +
+    '<button class="piw-tab" id="piw-tab-stats">' + PULSE + '</button>' +
+    '</div>' +
     '<div id="piw-ctlwrap">' +
     '<button id="piw-ctl">' +
       '<span id="piw-label">Basalt…</span>' +
@@ -153,7 +196,6 @@
       '<div class="piw-sect" id="piw-eng">Engine</div>' +
       '<button data-act="stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>' +
       '<button data-act="restart"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Restart</button>' +
-      '<button data-act="monitor"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Monitoring</button>' +
       '<div class="piw-sect" id="piw-mh" style="display:none">Available Models</div>' +
       '<div id="piw-mlist"></div>' +
       '<div class="piw-msep"></div>' +
@@ -182,7 +224,6 @@
       else if (m === "hide") await fetch(HOST + "/hide");
       else if (m === "start") await fetch(HOST + "/start");
       else if (m === "stop") await fetch(HOST + "/stop");
-      else if (m === "monitor") await fetch(HOST + "/monitor");
       else if (m === "restart") await fetch(HOST + "/restart");
       else if (m === "check") await fetch(HOST + "/check");
       else if (m === "update") await fetch(HOST + "/update");
@@ -265,6 +306,7 @@
         speed = state.launch_error;
         muted = true;
       }
+      renderStats();
       if (name !== prevName) { nameEl.textContent = name; prevName = name; }
       const speedText = " · " + speed;
       if (speedText !== prevSpeed) { speedEl.textContent = speedText; prevSpeed = speedText; }
@@ -395,7 +437,7 @@
     const mhEl = $("piw-mh");
     const mlistEl = $("piw-mlist");
     const engBtns = () =>
-      Array.from(document.querySelectorAll('#piw-menu button[data-act="stop"], #piw-menu button[data-act="restart"], #piw-menu button[data-act="monitor"]'));
+      Array.from(document.querySelectorAll('#piw-menu button[data-act="stop"], #piw-menu button[data-act="restart"]'));
     function setMenuMode(stopped) {
       engEl.style.display = stopped ? "none" : "";
       for (const b of engBtns()) b.style.display = stopped ? "none" : "";
@@ -531,7 +573,6 @@
       if (btn.dataset.cfg) host("select:" + btn.dataset.cfg);
       else if (act === "restart") host("restart");
       else if (act === "stop") host("stop");
-      else if (act === "monitor") host("monitor");
     });
     document.addEventListener("click", (e) => {
       if (!menu.contains(e.target) && e.target.id !== "piw-ctl") closeMenu();
@@ -539,6 +580,41 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") closeMenu();
     });
+    // The two tabs. The stats tab holds the basalt stats page in an iframe
+    // inside this window; the frame is created on the first visit and kept
+    // alive across switches. It (re)loads whenever the engine comes up.
+    const tabChat = $("piw-tab-chat");
+    const tabStats = $("piw-tab-stats");
+    const stats = document.createElement("div");
+    stats.id = "piw-stats";
+    stats.innerHTML =
+      '<iframe title="Basalt stats"></iframe>' +
+      '<div class="piw-stats-off">Engine stopped — start it from the model pill</div>';
+    document.body.appendChild(stats);
+    let statsOpen = false;
+    let statsFrame = null;
+    let statsLive = false;
+    function renderStats() {
+      if (!statsOpen) return;
+      const live = !!(state && state.running && state.stats_url);
+      stats.classList.toggle("piw-stats-live", live);
+      if (live && !statsLive) {
+        if (!statsFrame) statsFrame = stats.querySelector("iframe");
+        statsFrame.src = state.stats_url;
+      }
+      statsLive = live;
+    }
+    function setStats(open) {
+      if (open === statsOpen) return;
+      statsOpen = open;
+      tabChat.classList.toggle("piw-on", !open);
+      tabStats.classList.toggle("piw-on", open);
+      stats.classList.toggle("show", open);
+      if (open) renderStats();
+    }
+    tabChat.onclick = (e) => { e.stopPropagation(); setStats(false); };
+    tabStats.onclick = (e) => { e.stopPropagation(); setStats(true); };
+
     $("piw-min").onclick = () => host("min");
     $("piw-max").onclick = () => host("max");
     $("piw-close").onclick = () => host("hide");
@@ -575,7 +651,7 @@
     const dragEnd = () => dragCleanup();
     bar.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
-      if (e.target.closest("#piw-ctl, .piw-wbtn, #piw-confirm")) return;
+      if (e.target.closest("#piw-ctl, .piw-wbtn, .piw-tab, #piw-confirm")) return;
       e.preventDefault();
       dragPending = { x: e.clientX, y: e.clientY };
       window.addEventListener("mousemove", dragMove, true);
@@ -630,7 +706,7 @@
     // Double click on empty bar space toggles maximize/restore, like the
     // native caption does.
     bar.addEventListener("dblclick", (e) => {
-      if (e.target.closest("#piw-ctl, .piw-wbtn, #piw-confirm")) return;
+      if (e.target.closest("#piw-ctl, .piw-wbtn, .piw-tab, #piw-confirm")) return;
       host("max");
     });
 

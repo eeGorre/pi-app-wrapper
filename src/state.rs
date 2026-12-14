@@ -32,6 +32,8 @@ pub struct BarState {
     pub(crate) generating: bool,
     pub(crate) speed: Option<f64>,
     pub(crate) version: String,
+    /// Base URL of the engine stats page; the bar's monitoring tab embeds it.
+    pub(crate) stats_url: String,
     /// Live text of the background engine update, shown by the bar.
     pub(crate) update_status: String,
 }
@@ -45,6 +47,7 @@ pub fn poll_loop(state: Shared, basalt_port: u16, active: Active) {
     // snapshot in a short lock, so a slow or dead basalt cannot stall the
     // state server or the icon watcher.
     let mut snap = BarState::default();
+    snap.stats_url = format!("http://127.0.0.1:{basalt_port}/");
     let mut alias: Option<String> = None;
     loop {
         let cfg = active.lock().map(|p| p.clone()).unwrap_or_default();
@@ -328,10 +331,6 @@ pub fn state_server(
                         .unwrap_or_else(|| "basalt.exe".to_string());
                     let _ = kill_basalt(&name, st_scfg.basalt_port);
                 });
-                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
-            } else if target.starts_with("/monitor") {
-                let url = format!("http://127.0.0.1:{}/", cfg.basalt_port);
-                let _ = std::process::Command::new("explorer.exe").arg(url).spawn();
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/check") {
                 // Check-only, run inline: the returned text is applied by the
