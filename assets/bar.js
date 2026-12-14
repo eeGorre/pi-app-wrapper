@@ -48,20 +48,30 @@
       ".shr .sc2{background:linear-gradient(to left, var(--surface) 0, var(--surface) 62%, transparent 100%);}";
     const style = document.createElement("style");
     style.textContent = css;
-    const inject = () => document.head.appendChild(style);
-    if (document.head) inject();
+    // Gate the first paint: without it the page paints basalt's dark
+    // default between the first paint and the DOMContentLoaded re-append
+    // (the early style sits before app.css's <link> and loses the cascade).
+    // While gated the tab's own themed background shows through.
+    const gate = document.createElement("style");
+    gate.textContent = "html{visibility:hidden}";
+    const start = () => {
+      document.head.appendChild(style);
+      if (document.readyState === "loading") document.head.appendChild(gate);
+    };
+    if (document.head) start();
     else {
       const mo = new MutationObserver(() => {
-        if (document.head) { mo.disconnect(); inject(); }
+        if (document.head) { mo.disconnect(); start(); }
       });
       mo.observe(document, { childList: true, subtree: true });
     }
-    // The early injection can land before app.css's <link> is parsed, and
-    // then basalt's own stylesheet wins the equal-specificity cascade and
-    // the page stays dark. Re-append on DOMContentLoaded: the link is
-    // parsed by then, and appendChild moves the style to the end of head,
-    // so the theme always wins. The early pass still covers first paint.
-    document.addEventListener("DOMContentLoaded", inject, { once: true });
+    // Re-append on DOMContentLoaded: app.css's <link> is parsed by then,
+    // so the theme lands at the end of head, always wins the cascade, and
+    // the gate lifts in the same tick.
+    document.addEventListener("DOMContentLoaded", () => {
+      document.head.appendChild(style);
+      gate.remove();
+    }, { once: true });
   }
 
   // Bar height in physical pixels: divide by the page scale so the bar
