@@ -46,11 +46,9 @@
       "#chat .tch .ti{background:var(--bg);}" +
       ".shr .bs .btn,.shr .bs .btn.q{background:var(--bg);}" +
       ".shr .sc2{background:linear-gradient(to left, var(--surface) 0, var(--surface) 62%, transparent 100%);}";
-    const inject = () => {
-      const s = document.createElement("style");
-      s.textContent = css;
-      document.head.appendChild(s);
-    };
+    const style = document.createElement("style");
+    style.textContent = css;
+    const inject = () => document.head.appendChild(style);
     if (document.head) inject();
     else {
       const mo = new MutationObserver(() => {
@@ -58,6 +56,12 @@
       });
       mo.observe(document, { childList: true, subtree: true });
     }
+    // The early injection can land before app.css's <link> is parsed, and
+    // then basalt's own stylesheet wins the equal-specificity cascade and
+    // the page stays dark. Re-append on DOMContentLoaded: the link is
+    // parsed by then, and appendChild moves the style to the end of head,
+    // so the theme always wins. The early pass still covers first paint.
+    document.addEventListener("DOMContentLoaded", inject, { once: true });
   }
 
   // Bar height in physical pixels: divide by the page scale so the bar
