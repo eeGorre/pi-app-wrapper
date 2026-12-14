@@ -2,14 +2,58 @@
 (() => {
   // The initialization script runs in every frame of the webview, including
   // the stats iframe and any iframe a page embeds. The bar belongs to the
-  // top document only.
-  if (window.self !== window.top) return;
+  // top document only; a subframe opened by the monitoring tab carries the
+  // pi-web palette in its URL hash and paints itself with it here.
+  if (window.self !== window.top) {
+    statsTheme();
+    return;
+  }
+
+  // The basalt stats page colors everything off a handful of :root tokens
+  // (--basalt-*, --fg*, --line*, --accent); overriding those plus the two
+  // hardcoded translucent bars re-skins the whole page. The theme arrives
+  // as #piw-theme=<json> in the frame URL, set by the top document.
+  function statsTheme() {
+    const m = /piw-theme=([^&]+)/.exec(location.hash);
+    if (!m) return;
+    let t;
+    try { t = JSON.parse(decodeURIComponent(m[1])); } catch (e) { return; }
+    const safe = (s) => String(s == null ? "" : s).replace(/[;{}<>@]/g, "");
+    const css =
+      ":root{color-scheme:" + safe(t.sc) + ";" +
+      "--basalt-950:" + safe(t.bg) + ";--basalt-900:" + safe(t.surf) + ";" +
+      "--basalt-800:" + safe(t.sel) + ";--basalt-700:" + safe(t.hov) + ";" +
+      "--basalt-500:" + safe(t.fg3) + ";--basalt-300:" + safe(t.fg2) + ";" +
+      "--bg:" + safe(t.bg) + ";--surface:" + safe(t.surf) + ";--raised:" + safe(t.hov) + ";" +
+      "--line:" + safe(t.line) + ";--line-soft:" + safe(t.lineS) + ";" +
+      "--fg:" + safe(t.fg) + ";--fg-2:" + safe(t.fg2) + ";--fg-3:" + safe(t.fg3) + ";" +
+      "--accent:" + safe(t.acc) + ";--accent-line:" + safe(t.accB) + ";" +
+      (t.font ? "--font-sans:" + safe(t.font) + ";" : "") +
+      (t.mono ? "--font-mono:" + safe(t.mono) + ";" : "") +
+      "}" +
+      ".top{background:color-mix(in srgb," + safe(t.bg) + " 97%,transparent);}" +
+      ".tail{background:color-mix(in srgb," + safe(t.bg) + " 94%,transparent);}";
+    const inject = () => {
+      const s = document.createElement("style");
+      s.textContent = css;
+      document.head.appendChild(s);
+    };
+    if (document.head) inject();
+    else {
+      const mo = new MutationObserver(() => {
+        if (document.head) { mo.disconnect(); inject(); }
+      });
+      mo.observe(document, { childList: true, subtree: true });
+    }
+  }
 
   // Bar height in physical pixels: divide by the page scale so the bar
   // stays 44 physical pixels tall on scaled displays.
   const H = Math.round(44 / (window.devicePixelRatio || 1));
   const MONO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAFYklEQVR4nO1ZPYwTRxT+3sx4vfYZKxFw0unQnQR1yqBElCkosKhIJAsJuYQGWTp+CjoQBZGcABESJUInrghVBEQRVEhu6JIUiYJSYJ0MxXG+A593vZ6dl8Je5+zd9d3ZvgNLfNJoVzu7M/PNm/fNm7fAJ3xYUP+DXC5Hly9fFo1GY08GkE6nUalU+PTp02ZPOvzY0LXAq1evaH5+nq9fv35wenr6K2Y2zByy0JjBlmWJlZWVysWLF39nZiIi3kkDKrgplUoCgJ/JZL6Ynp7+xZjdt6gxBrZtQ2v9M4DvHjx4IAHonbSh+h9YluW2Wi2f29htC2ittSKioR1OBDcnTpwAADSbzSkikswsAMg9Kt1xDE3g8ePHAADLst4zMxChUB8jQhZwXfczIgKAiZC1kAVs217rWGBos+4lQhZoNBqfCyGACbFAV4UCC6TT6fcdCaWOJSJBRAbAdjRbjjbEwegSmJmZAQAYY7rPOr4QPSopRcdSA6G1xqCJGBXdwR45cgQAUKvVNAD4vh/3jUkkEqLRaPwopSyjPcM9y42IwMzs+35mZmbmp2Qyuc/3faZBMzIqgWq1CgDY2NjwpJQwxkR2xsxs2zbevHnztFQq/bpVB4uLi98T0b6xjbgPoZ1YSklCiNjlw8wQQiCVSu27ffu2WllZUQcOHOjZ/t+9e0fZbJaXl5ezuzHrmxEiEKzXuHUbPDfGmPPnz+uFhQVcvXq1h0Aul6NHjx7xuXPnYtfhuDARWj8Inwh8aIR8YLsgIsrn88JxHJHP53smQmtN+XyejTECbYkNNr1+hzYADDOjWCyK1dVVUSwWYyf15s2boehgaALM7C0tLRkAXtw7Fy5ccACklFICCG+MzGwppSCEEJ3BxbYVh6EJGGNmC4XCXDKZVMzco0LB0bBWq2Vd1/1XSpnRWoc2Mmb2jTHKdd3GnTt35j3PE0QUqVytVgvMXL106VJPXzsmQETS8zxkMplbhw8f/iHmNZZSkuu6taWlpS+ePXu2euzYMSqXyz3afPToUfXixQt/cXHx27m5uX+azaZGdOzEUkpaXl7+BkD53r17slAo+EMRANp7gZRSKaUiv2dmKKVgjFGHDh3yAJhyuRx679q1a/7x48f9bDbbsm3bApAQQoQ2vqA9pVSI3NAqxMzwfZ+jimmDmdnU63UBgDqOTpvLkydPBAAyxpAxho0xvtaa+4sxxmit2bKskI+MJKMUg6AKAFmWxQA4n88z2krULbOzs8E9Nn8X0R6EEOQ4Tgr4P3IemcAegpgZU1NTGwDw+vXrbsWkEGAAqNfrU/0Vk0KAACCdTm/0V4yykfkD0oBBUmxHWbZB3QEgx3HS/RVDy6ht21LK6OMuMyORSKDZbB7UWo/jPEAAoJRy+yuGIWASiYRYW1v7jZn/ACCIiDfnUomIpZTUbDbfE5EDACdPnhzlYMxERK1WawroVaEdE2BmVkrB87xbN27c2PJIOS4wM4IwY7MKDb2ElFLZu3fvqrdv36r9+/dHrvWXL1+iVCqNww8IACzLavZXjOTEZ8+e1QsLC7hy5cq4nDW2OwDkeV6yv2KiZDTKiSeFABMRPM9LAxMcSti2XQcmOJRwXTcDbE9GmYg4KjfU2X13I9nJcW13AlJOpVKhYC6OQBCzB3nO7pWZFdD+QTcudNKYxMwqKmHcOaLCcRy7v65LoFgs+gCwvr7+Z6PR+JKIROfMKpnZEJEQQhjf90kpRVrrvwGgVCoNnX17/vy5DwDVavXp+vr618xs4nKyUkpUKpW/AODhw4cT8e9iW4hke+bMmS1/Sty/f3+7Pzi2RC6Xo1OnTm0pKIVCYWx9fsK48B+kJbGaeWhIbAAAAABJRU5ErkJggg==";
   const LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAFfUlEQVR4nO1ZzW8bRRT/vdnZdeLETtLSQwE1ICFUhfbSHqAXQsSdA9KaUw/9A0DiUIkDwtkDEuJAqYqEypELUrYnBEJ8VGmQeukNUF1oRUFV1YBK2zQf/ljPvMfBdhLv2nFiO2kt9SeNZrWz82bevJnfe28WeIJHC4q/EIAwN6eAcI+m4ANXrwoFAe/RgI8X1i0gAiKC/Pz2qQOTT429ogyYhBMW6icMKUmlHLV4b/XWsTPnfxERIiLZiQzdeAhzvgJCuy+dOnpo38TXsLb/M46DGRgZAUc2BJDD7KwDwOxEhI6/GNVuGZXIsrBAkmekzzAqirRDVOxWgGo8+H6tXq7yCBQ5IqIAOLtZBFKvN+bRtQJhnXQyWq2ABQDt9ur3BQkLPIzsOJQCAQNBawkLjHnOEpjRi1n3EgkLPKhUJ+DsrQV62asbNNqwwJC3wixgIsIWjExgJmyLs51OH+yI+GNYV6BuAChT0UoMlNitJbspBdUwYPs1lGoVIr1McWtsWMD3gTDEuYljJp19FswW1GJgAdjxhtTkYuHMy0t/XDbKdRRs03ZzAAiTVMWOHt4/dm7Y0xlrrRD1n9k2FKjXF9OT0ZD3NIRty8FEIDqdxl/Z7I//vP/ud50GWP3w9MdQlBHb215vh4QnnrCGtEQQaR1KiACaNY6YpcxX+by+BOjXYu4/s7hIKwcPyt3bhSzR7nrzhAIGgAK1jSIEAINQhuKZIDDT+XkEwYyJfUMEyHnf3/WAaiC4fis8UeBRI3EGtg1FhHxe3cVdhXy+aSFyhQJhakru37ihADAgjBqBxQ8Wo5YVIJ+HuoqCyufbL2oQJKODrhUgpghBwAUgirc1KPm96clS6chbw3A9pVEFKDY3th48Fy6UCgJwgDAhqxO6VEAgtvLM8Xc+PUTpjBYxTSzkmSpF2pU3H97Jfh6t/olSaZSrtpa0Nsuxmkgv2WLx4mcnJk1Jq4rLrZmrDGRK+s5MsNA01o4VIIJjK2Xosf1nRzPjn6yzbcNpE0ACSWmX/iu+8ODVH749ev2bj+7D9wlh2OTa/akpHRYK9rcvT/gnDo1cN2VjACcZOwmJo4mu345eB3B5bs53crnQdqVATaBAaVeDvNb9RaBcD8xGjz8/GQFgXLiQ+Gxu9iVLuYLdn9HV4bTjGWbXUclwQwRQLsFzKaFc1ywkYiHWSMvClsUaIWauLN9XAAgffFCrN5UvfrqpAJBlIRgRZtiqEYkXy8JcFUlrTpyRHmiUACJqWYB6TaRTwwJAMDtbqzeVFw+ONp4BAoGkpUQAUIpotSzDwEbk3KMCewoSEYylnTWg+c5wMBQgCIhwr2hH4k2DoYCAIIJs3QKb0bUjE4Gl9jlb7VKMdnbL1hY1C1BxjdPxpq5pVA+POMpp010EykuhWl47YCqp3vOBugVSGuV4UzcKsHJTqnzv3+8h9lcCKSIS5k3GIBHleGQqxZW17M1S7d1WFwCd835SRCVDI0AzC+1YAREIuS6ksnb28uk3OqaUfQHVnRlqaeJmFurBE3vZ6fl5jb+h8VybvX4JWIhla63RIXGrb6Ehz6nEm3o4xGQXZmbMdH4eC6e2M8keUD/E5cim4k0DRaOtDvFgKAAIEaFYVWlggEOJTAqrwCCGEqiFEisVjALbo1EBkaDF1WL9J9xuXHZK/bI4IZuoZoLskCSCuXYK1Po0nkTWa2Gu9enjT0Bmh0BELNCOSjpuERCUwmoJQ4mJxl8cz59PKzcz5UCUsGvJVh0LYgeirEss1pJ2UsTVyu9XgpPLdRldWaSxLPNnpseHx81hxyg2nLi5AAC4Grh2K7p2Mriy3OjXzZiPHVpq6/tzHYOTMMwx+rQKAlA453cklFwu7NuYT9Av/A+7LYHoRkxLmAAAAABJRU5ErkJggg==";
+  const BASALT = "data:image/png;base64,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";
+  const BASALT_DARK = "data:image/png;base64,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";
   const CSS = `
     pi-web-app { top: ${H}px !important; height: calc(100dvh - ${H}px) !important; }
     #piw-bar {
@@ -184,12 +228,10 @@
     .piw-wbtn.piw-close:hover { background: #c42b1c; color: #fff; }
     .piw-wbtn svg { width: 11px; height: 11px; stroke: currentColor; stroke-width: 1; fill: none; }
   `;
-  const PULSE =
-    '<svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>';
   const BAR_HTML =
     '<div id="piw-tabs">' +
     '<button class="piw-tab piw-on" id="piw-tab-chat"><img class="piw-logo" alt="" src="' + LOGO + '"></button>' +
-    '<button class="piw-tab" id="piw-tab-stats">' + PULSE + '</button>' +
+    '<button class="piw-tab" id="piw-tab-stats"><img class="piw-logo" alt="" src="' + BASALT + '"></button>' +
     '</div>' +
     '<div id="piw-ctlwrap">' +
     '<button id="piw-ctl">' +
@@ -311,7 +353,13 @@
         speed = state.launch_error;
         muted = true;
       }
-      renderStats();
+      const tp = themePayload();
+      if (tp.sc !== prevBasaltSc) {
+        if (!basaltImg) basaltImg = bar.querySelector("#piw-tab-stats .piw-logo");
+        if (basaltImg) basaltImg.src = tp.sc === "dark" ? BASALT_DARK : BASALT;
+        prevBasaltSc = tp.sc;
+      }
+      renderStats(tp);
       if (name !== prevName) { nameEl.textContent = name; prevName = name; }
       const speedText = " · " + speed;
       if (speedText !== prevSpeed) { speedEl.textContent = speedText; prevSpeed = speedText; }
@@ -587,25 +635,84 @@
     });
     // The two tabs. The stats tab holds the basalt stats page in an iframe
     // inside this window; the frame is created on the first visit and kept
-    // alive across switches. It (re)loads whenever the engine comes up.
+    // alive across switches. It (re)loads whenever the engine comes up or
+    // the pi-web theme changes, and carries the palette to the frame.
     const tabChat = $("piw-tab-chat");
     const tabStats = $("piw-tab-stats");
     const stats = document.createElement("div");
     stats.id = "piw-stats";
     stats.innerHTML =
-      '<iframe title="Basalt stats"></iframe>' +
       '<div class="piw-stats-off">Engine stopped — start it from the model pill</div>';
     document.body.appendChild(stats);
     let statsOpen = false;
     let statsFrame = null;
     let statsLive = false;
-    function renderStats() {
+    let statsKey = null;
+
+    // Palette for the stats frame. The raw --pi-* tokens may be color-mix()
+    // chains valid only in this document, so colors are resolved through a
+    // probe element to concrete rgb() values; fonts are plain stacks and go
+    // through as written.
+    const probe = document.createElement("span");
+    probe.style.cssText = "display:none";
+    function resolve(v, fallback) {
+      try {
+        probe.style.color = "var(" + v + ", " + fallback + ")";
+        document.body.appendChild(probe);
+        return getComputedStyle(probe).color || fallback;
+      } catch (e) {
+        return fallback;
+      } finally {
+        probe.remove();
+      }
+    }
+    const rawVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    const relLum = (c) => {
+      let p = null;
+      const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(c || "");
+      if (m) p = [+m[1], +m[2], +m[3]];
+      else if ((c || "")[0] === "#" && c.length >= 7) p = [0, 2, 4].map((i) => parseInt(c.substr(1 + i, 2), 16));
+      if (!p) return null;
+      const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+      return 0.2126 * f(p[0]) + 0.7152 * f(p[1]) + 0.0722 * f(p[2]);
+    };
+    function themePayload() {
+      const bg = resolve("--pi-bg", "#f7f1e6");
+      const lum = relLum(bg);
+      return {
+        bg: bg,
+        surf: resolve("--pi-surface", "#fffdf8"),
+        hov: resolve("--pi-surface-hover", "#eae4d8"),
+        sel: resolve("--pi-selection-bg", "#eaeaea"),
+        line: resolve("--pi-border", "#d8d2c6"),
+        lineS: resolve("--pi-border-muted", "#e3ded3"),
+        fg: resolve("--pi-text", "#15131b"),
+        fg2: resolve("--pi-text-secondary", "#55514a"),
+        fg3: resolve("--pi-dim", "#8a857c"),
+        acc: resolve("--pi-accent", "#0969da"),
+        accB: resolve("--pi-accent-border", "#0969da"),
+        sc: lum == null ? "dark" : lum > 0.4 ? "light" : "dark",
+        font: rawVar("--pi-font"),
+        mono: rawVar("--pi-mono"),
+      };
+    }
+
+    let prevBasaltSc = null;
+    let basaltImg = null;
+    function renderStats(tp) {
       if (!statsOpen) return;
       const live = !!(state && state.running && state.stats_url);
       stats.classList.toggle("piw-stats-live", live);
-      if (live && !statsLive) {
-        if (!statsFrame) statsFrame = stats.querySelector("iframe");
-        statsFrame.src = state.stats_url;
+      if (live) {
+        const key = JSON.stringify(tp);
+        if (!statsLive || key !== statsKey) {
+          if (statsFrame) statsFrame.remove();
+          statsFrame = document.createElement("iframe");
+          statsFrame.setAttribute("title", "Basalt stats");
+          stats.insertBefore(statsFrame, stats.firstChild);
+          statsFrame.src = state.stats_url + "#piw-theme=" + encodeURIComponent(key);
+          statsKey = key;
+        }
       }
       statsLive = live;
     }
