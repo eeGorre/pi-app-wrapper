@@ -121,7 +121,10 @@
       position: fixed; top: ${H}px; left: 0; right: 0; bottom: 0;
       z-index: 2147483000; background: var(--pi-bg, #f7f1e6); display: none;
     }
-    #piw-stats.show { display: block; }
+    #piw-stats.show { display: block; animation: piw-in 160ms cubic-bezier(.2, 0, 0, 1); }
+    #piw-stats.piw-hide { animation: piw-out 140ms ease forwards; }
+    @keyframes piw-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+    @keyframes piw-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(10px); } }
     #piw-stats iframe { width: 100%; height: 100%; border: 0; display: none; }
     #piw-stats.piw-stats-live iframe { display: block; }
     #piw-stats .piw-stats-off {
@@ -718,35 +721,62 @@
       };
     }
 
+    // Caching: the frame survives tab switches untouched. It remounts only
+    // on real changes (engine went up/down, theme changed); a change that
+    // happens while the tab is hidden is remembered and applied lazily on
+    // the next open, so switching tabs never reloads the page.
     function renderStats(tp) {
-      if (!statsOpen) return;
       // Called from render() with the payload, and from setStats() on tab
       // open with nothing — compute it here so the frame never mounts with
       // a missing theme (that used to load the page unthemed for a second).
       tp = tp || themePayload();
       const live = !!(state && state.running && state.stats_url);
+      const key = JSON.stringify(tp);
       stats.classList.toggle("piw-stats-live", live);
-      if (live) {
-        const key = JSON.stringify(tp);
-        if (!statsLive || key !== statsKey) {
-          if (statsFrame) statsFrame.remove();
-          statsFrame = document.createElement("iframe");
-          statsFrame.setAttribute("title", "Basalt stats");
-          stats.insertBefore(statsFrame, stats.firstChild);
-          statsFrame.src = state.stats_url + "#piw-theme=" + encodeURIComponent(key);
-          statsKey = key;
-        }
+      if (!live) {
+        // The frame is dead with the engine; forget it so its return
+        // remounts fresh instead of showing the dead page.
+        statsLive = false;
+        statsKey = null;
+        return;
       }
-      statsLive = live;
+      const changed = live !== statsLive || key !== statsKey;
+      if (!statsOpen) {
+        if (changed) { statsLive = true; statsKey = null; }
+        return;
+      }
+      if (changed) mountStats(key);
+    }
+    function mountStats(key) {
+      if (statsFrame) statsFrame.remove();
+      statsFrame = document.createElement("iframe");
+      statsFrame.setAttribute("title", "Basalt stats");
+      stats.insertBefore(statsFrame, stats.firstChild);
+      statsFrame.src = state.stats_url + "#piw-theme=" + encodeURIComponent(key);
+      statsKey = key;
+      statsLive = true;
     }
     function setStats(open) {
       if (open === statsOpen) return;
       statsOpen = open;
       tabChat.classList.toggle("piw-on", !open);
       tabStats.classList.toggle("piw-on", open);
-      stats.classList.toggle("show", open);
-      if (open) renderStats();
+      if (open) {
+        stats.classList.remove("piw-hide");
+        stats.classList.add("show");
+        renderStats();
+      } else if (REDUCED) {
+        stats.classList.remove("show", "piw-hide");
+      } else {
+        // The fade-out runs; animationend drops the overlay once it lands.
+        stats.classList.add("piw-hide");
+      }
     }
+    stats.addEventListener("animationend", (e) => {
+      if (e.animationName === "piw-out" && !statsOpen) {
+        stats.classList.remove("show", "piw-hide");
+      }
+    });
     tabChat.onclick = (e) => { e.stopPropagation(); setStats(false); };
     tabStats.onclick = (e) => { e.stopPropagation(); setStats(true); };
 
