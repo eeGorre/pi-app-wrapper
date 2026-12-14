@@ -728,6 +728,10 @@
     let basaltImg = null;
     function renderStats(tp) {
       if (!statsOpen) return;
+      // Called from render() with the payload, and from setStats() on tab
+      // open with nothing — compute it here so the frame never mounts with
+      // a missing theme (that used to load the page unthemed for a second).
+      tp = tp || themePayload();
       const live = !!(state && state.running && state.stats_url);
       stats.classList.toggle("piw-stats-live", live);
       if (live) {
