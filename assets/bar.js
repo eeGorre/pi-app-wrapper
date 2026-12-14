@@ -32,7 +32,20 @@
       (t.mono ? "--font-mono:" + safe(t.mono) + ";" : "") +
       "}" +
       ".top{background:color-mix(in srgb," + safe(t.bg) + " 97%,transparent);}" +
-      ".tail{background:color-mix(in srgb," + safe(t.bg) + " 94%,transparent);}";
+      ".tail{background:color-mix(in srgb," + safe(t.bg) + " 94%,transparent);}" +
+      // Rules whose darks are hardcoded hexes instead of tokens: the model
+      // picker (.pp), the lock screen, the chat rail and the share view
+      // overlays. Remap them onto the themed tokens.
+      ".pp{background:var(--bg);}" +
+      ".pp .fld{background:color-mix(in srgb, var(--surface) 90%, var(--fg));}" +
+      "body.locked .top{background:var(--bg);}" +
+      ".lock{background:var(--bg);}" +
+      ".lock .inp{background:var(--surface);border-color:var(--line);}" +
+      ".lock .foot{background:var(--bg);border-top-color:var(--line-soft);}" +
+      "#chat .bb th,#chat .bb code,#chat .cc,#chat .tr{background:var(--surface);}" +
+      "#chat .tch .ti{background:var(--bg);}" +
+      ".shr .bs .btn,.shr .bs .btn.q{background:var(--bg);}" +
+      ".shr .sc2{background:linear-gradient(to left, var(--surface) 0, var(--surface) 62%, transparent 100%);}";
     const inject = () => {
       const s = document.createElement("style");
       s.textContent = css;
