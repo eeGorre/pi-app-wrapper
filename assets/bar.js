@@ -120,7 +120,7 @@
        The update area is reachable in both menu states. */
     #piw-menu .piw-msep {
       height: 1px; margin: 8px 10px 4px;
-      background: var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent));
+      background: color-mix(in srgb, var(--pi-text, #15131b) 8%, transparent);
     }
     #piw-mlist button .piw-mtitle { flex: 1; overflow: hidden; text-overflow: ellipsis; }
     #piw-mlist button .piw-mcheck { color: var(--pi-accent, #0969da); }
@@ -154,7 +154,7 @@
       '<button data-act="stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>' +
       '<button data-act="restart"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Restart</button>' +
       '<button data-act="monitor"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Monitoring</button>' +
-      '<div class="piw-sect" id="piw-mh" style="display:none"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>Available Models</div>' +
+      '<div class="piw-sect" id="piw-mh" style="display:none">Available Models</div>' +
       '<div id="piw-mlist"></div>' +
       '<div class="piw-msep"></div>' +
       '<button data-act="check"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Check updates</button>' +
@@ -404,6 +404,10 @@
     }
     // The models folder is read here only — on menu open with the engine
     // stopped. No background scanning.
+    // The picker rows carry a package icon on the left, like every other
+    // menu item.
+    const MODEL_ICON =
+      '<svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.94 12 12.01 20.73 6.94"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>';
     function loadModels() {
       mlistEl.textContent = "";
       fetch(HOST + "/models")
@@ -413,6 +417,7 @@
           for (const it of items) {
             const b = document.createElement("button");
             b.dataset.cfg = it.cfg;
+            b.innerHTML = MODEL_ICON;
             const t = document.createElement("span");
             t.className = "piw-mtitle";
             t.textContent = it.title;
@@ -468,8 +473,7 @@
     ctl.addEventListener("mouseenter", () => {
       hoverPill = true;
       clearTimeout(hoverCloseT);
-      const active = state && (state.running || state.loading);
-      if (active && !menu.classList.contains("show")) openMenu();
+      if (!menu.classList.contains("show")) openMenu();
     });
     ctl.addEventListener("mouseleave", () => {
       hoverPill = false;
