@@ -107,9 +107,21 @@
       font: 400 12px/1.4 var(--pi-font, system-ui, sans-serif);
       color: var(--pi-muted, color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent));
     }
-    /* Divider above the Check-updates row: the update area is reachable
-       in both menu states (running and stopped). */
-    #piw-menu .piw-div { border-top: 1px solid var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent)); margin-top: 4px; border-radius: 0; }
+    /* Section header for the picker: an icon beside the label, matching
+       the button iconography. */
+    #piw-mh { display: flex; align-items: center; gap: 7px; }
+    #piw-mh svg {
+      width: 13px; height: 13px; flex: none;
+      stroke: currentColor; stroke-width: 2; fill: none;
+      stroke-linecap: round; stroke-linejoin: round;
+    }
+    /* Divider between the menu body and the Check-updates row: a separate
+       line with breathing room, so a highlighted item never merges with it.
+       The update area is reachable in both menu states. */
+    #piw-menu .piw-msep {
+      height: 1px; margin: 8px 10px 4px;
+      background: var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent));
+    }
     #piw-mlist button .piw-mtitle { flex: 1; overflow: hidden; text-overflow: ellipsis; }
     #piw-mlist button .piw-mcheck { color: var(--pi-accent, #0969da); }
     #piw-mlist button.piw-off { opacity: .55; }
@@ -142,9 +154,10 @@
       '<button data-act="stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>' +
       '<button data-act="restart"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Restart</button>' +
       '<button data-act="monitor"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Monitoring</button>' +
-      '<div class="piw-sect" id="piw-mh" style="display:none">Available Models</div>' +
+      '<div class="piw-sect" id="piw-mh" style="display:none"><svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>Available Models</div>' +
       '<div id="piw-mlist"></div>' +
-      '<button data-act="check" class="piw-div"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Check updates</button>' +
+      '<div class="piw-msep"></div>' +
+      '<button data-act="check"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Check updates</button>' +
       '<div id="piw-upd"></div>' +
     '</div>' +
     '<span class="piw-spacer"></span>' +
