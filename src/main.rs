@@ -17,7 +17,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 use backend::{ensure_backend, load_config, AppConfig};
-use state::{Hwnd, Shared, poll_loop, state_server};
+use state::{poll_loop, state_server, Hwnd, Shared};
 
 /// Window/taskbar/tray icon pair: the colorful logo when the model is
 /// reachable, monochrome otherwise (user's call: color wins over 16 px
@@ -43,6 +43,9 @@ fn main() {
     let switching = Arc::new(AtomicBool::new(false));
     let updating = Arc::new(AtomicBool::new(false));
     let hwnd: Hwnd = Arc::new(std::sync::Mutex::new(None));
+    // The serve config the engine launches with; the bar's model picker
+    // changes it at runtime.
+    let active: backend::Active = Arc::new(std::sync::Mutex::new(cfg.basalt_config.clone()));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -61,11 +64,13 @@ fn main() {
                 let h = Arc::clone(&hwnd);
                 let ah = app.handle().clone();
                 let scfg = cfg.clone();
-                std::thread::spawn(move || state_server(s, sw, up, h, ah, scfg));
+                let act = Arc::clone(&active);
+                std::thread::spawn(move || state_server(s, sw, up, h, ah, scfg, act));
             }
             {
                 let s = Arc::clone(&state);
-                std::thread::spawn(move || poll_loop(s, cfg.basalt_port, cfg.basalt_config.clone()));
+                let act = Arc::clone(&active);
+                std::thread::spawn(move || poll_loop(s, cfg.basalt_port, act));
             }
             let win_icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
             let win = tauri::WebviewWindowBuilder::new(

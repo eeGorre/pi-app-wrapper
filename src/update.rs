@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::backend::{
-    basalt_home, kill_basalt, launch_basalt, launch_error_tail, no_window, port_open, AppConfig,
+    basalt_home, kill_basalt, launch_basalt, launch_error_tail, no_window, port_open, Active,
+    AppConfig,
 };
 use crate::state::Shared;
 
@@ -134,8 +135,12 @@ fn download(state: &Shared, url: &str, total: u64, dest: &Path) -> std::io::Resu
 }
 
 /// Launch the engine and wait for its port, like the bar's start flow.
-fn relaunch_wait(cfg: &AppConfig) -> Result<(), String> {
-    let mut child = launch_basalt(cfg).map_err(|e| format!("launch failed: {e}"))?;
+fn relaunch_wait(cfg: &AppConfig, active: &Active) -> Result<(), String> {
+    let serve = active
+        .lock()
+        .map(|p| p.clone())
+        .unwrap_or_else(|_| cfg.basalt_config.clone());
+    let mut child = launch_basalt(cfg, &serve).map_err(|e| format!("launch failed: {e}"))?;
     let deadline = std::time::Instant::now() + Duration::from_secs(120);
     loop {
         if port_open("127.0.0.1", cfg.basalt_port) {
@@ -177,12 +182,12 @@ pub fn check_sync(state: &Shared, cfg: &AppConfig) -> String {
 
 /// Kick off an install (download + swap + relaunch) unless one is running.
 /// The user confirms via the "Update available" segment before this fires.
-pub fn start_install(state: Shared, updating: Arc<AtomicBool>, cfg: AppConfig) {
+pub fn start_install(state: Shared, updating: Arc<AtomicBool>, cfg: AppConfig, active: Active) {
     if updating.swap(true, Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(move || {
-        let text = match do_install(&state, &cfg) {
+        let text = match do_install(&state, &cfg, &active) {
             Ok(t) => t,
             Err(e) => format!("Update failed: {e}"),
         };
@@ -245,7 +250,7 @@ fn do_check(state: &Shared, cfg: &AppConfig) -> Result<String, String> {
 }
 
 /// Install (user-confirmed): download the newer release, swap it in, relaunch.
-fn do_install(state: &Shared, cfg: &AppConfig) -> Result<String, String> {
+fn do_install(state: &Shared, cfg: &AppConfig, active: &Active) -> Result<String, String> {
     set_status(state, "Checking…");
     let (tag, url, total) = fetch_latest()?;
     let current =
@@ -339,16 +344,16 @@ fn do_install(state: &Shared, cfg: &AppConfig) -> Result<String, String> {
     })();
     if let Err(e) = swap {
         rollback(&home, &backup, &moved, &installed);
-        let _ = relaunch_wait(cfg);
+        let _ = relaunch_wait(cfg, active);
         rm_rf(&tmp);
         return Err(format!("{e} (rolled back)"));
     }
 
     // 8. Relaunch; a new engine that does not come up rolls the swap back.
     set_status(state, "Restarting engine…");
-    if let Err(e) = relaunch_wait(cfg) {
+    if let Err(e) = relaunch_wait(cfg, active) {
         rollback(&home, &backup, &moved, &installed);
-        let _ = relaunch_wait(cfg);
+        let _ = relaunch_wait(cfg, active);
         rm_rf(&tmp);
         return Err(format!("engine did not come up on v{tag}: {e} (rolled back)"));
     }

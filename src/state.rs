@@ -10,7 +10,8 @@ use std::time::Duration;
 use tauri::Manager;
 
 use crate::backend::{
-    AppConfig, http_get, kill_basalt, launch_basalt, launch_error_tail, port_open,
+    launch_basalt as launch_basalt_with, list_serve_configs, restart_engine_thread,
+    select_serve_thread, Active, AppConfig, http_get, kill_basalt, launch_error_tail, port_open,
     switch_model_thread,
 };
 use crate::update::{check_sync, start_install};
@@ -36,28 +37,17 @@ pub struct BarState {
 }
 pub type Shared = Arc<Mutex<BarState>>;
 
-/// Background poller: model packs on disk, config pack, basalt health and
-/// the live decode speed.
-pub fn poll_loop(state: Shared, basalt_port: u16, cfg_path: std::path::PathBuf) {
-    let cfg = cfg_path;
+/// Background poller: the active serve config, basalt health and the live
+/// decode rate. The models folder is never scanned here — the picker reads
+/// it on demand through `/models`.
+pub fn poll_loop(state: Shared, basalt_port: u16, active: Active) {
     // All probing happens lock-free; the shared state is refreshed from a
     // snapshot in a short lock, so a slow or dead basalt cannot stall the
     // state server or the icon watcher.
     let mut snap = BarState::default();
     let mut alias: Option<String> = None;
     loop {
-        if let Some(dir) = cfg.parent() {
-            if let Ok(rd) = std::fs::read_dir(dir) {
-                let mut packs: Vec<String> = rd
-                    .flatten()
-                    .filter_map(|e| e.file_name().to_str().map(str::to_string))
-                    .filter(|n| n.ends_with(".basalt"))
-                    .map(|n| n.trim_end_matches(".basalt").to_string())
-                    .collect();
-                packs.sort();
-                snap.packs = packs;
-            }
-        }
+        let cfg = active.lock().map(|p| p.clone()).unwrap_or_default();
         if let Ok(text) = std::fs::read_to_string(&cfg) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
                 snap.cfg_pack = v["models"][0]["model"]
@@ -202,6 +192,7 @@ pub fn state_server(
     hwnd: Hwnd,
     app: tauri::AppHandle,
     cfg: AppConfig,
+    active: Active,
 ) {
     let port = cfg.state_port;
     let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else {
@@ -218,6 +209,7 @@ pub fn state_server(
         let hwnd = Arc::clone(&hwnd);
         let app = app.clone();
         let scfg = cfg.clone();
+        let active = Arc::clone(&active);
         thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(3000)));
             let mut buf = [0u8; 2048];
@@ -247,6 +239,36 @@ pub fn state_server(
                     thread::spawn(move || switch_model_thread(pack, switching, sw_scfg));
                 }
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/models") {
+                // The picker list, scanned on demand (menu open with the
+                // engine stopped), never polled.
+                let json = serde_json::to_string(&list_serve_configs(&scfg, &active))
+                    .unwrap_or_else(|_| "[]".to_string());
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json.len(),
+                    json
+                )
+            } else if target.starts_with("/select") {
+                let name = target
+                    .split("cfg=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .map(pct_decode)
+                    .unwrap_or_default();
+                if !name.is_empty() {
+                    let scfg2 = scfg.clone();
+                    let act2 = Arc::clone(&active);
+                    let sw2 = Arc::clone(&switching);
+                    thread::spawn(move || select_serve_thread(name, sw2, scfg2, act2));
+                }
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
+            } else if target.starts_with("/restart") {
+                let scfg2 = scfg.clone();
+                let act2 = Arc::clone(&active);
+                let sw2 = Arc::clone(&switching);
+                thread::spawn(move || restart_engine_thread(sw2, scfg2, act2));
+                "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/max") {
                 window_op("max", Arc::clone(&hwnd));
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
@@ -258,7 +280,8 @@ pub fn state_server(
                     if port_open("127.0.0.1", scfg.basalt_port) {
                         return;
                     }
-                    let mut child = match launch_basalt(&scfg) {
+                    let serve = active.lock().map(|p| p.clone()).unwrap_or_else(|_| scfg.basalt_config.clone());
+                    let mut child = match launch_basalt_with(&scfg, &serve) {
                         Ok(c) => c,
                         Err(e) => {
                             *st.lock().unwrap() = {
@@ -327,7 +350,8 @@ pub fn state_server(
                 let st = Arc::clone(&state);
                 let up = Arc::clone(&updating);
                 let scfg = scfg.clone();
-                start_install(st, up, scfg);
+                let act3 = Arc::clone(&active);
+                start_install(st, up, scfg, act3);
                 "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n".to_string()
             } else if target.starts_with("/hide") {
                 // Hide to tray: the tray icon appears only in this state.

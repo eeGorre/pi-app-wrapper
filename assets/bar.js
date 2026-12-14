@@ -14,18 +14,21 @@
       color: var(--pi-text, #15131b);
       font: 12.5px/1 var(--pi-font, system-ui, sans-serif);
       user-select: none; -webkit-user-select: none;
+      -webkit-app-region: drag;
     }
     #piw-bar .piw-logo { width: 18px; height: 18px; flex: none; display: block; }
     #piw-bar .piw-spacer { flex: 1; }
     #piw-ctlwrap {
       position: absolute; left: 50%; top: 50%;
       transform: translate(-50%, -50%);
+      -webkit-app-region: no-drag;
     }
     #piw-ctl {
       display: flex; align-items: center; height: 24px; padding: 0 9px;
       border: none; border-radius: 10px; cursor: pointer;
       background: transparent;
       color: inherit; font: inherit; white-space: nowrap;
+      -webkit-app-region: no-drag;
     }
     #piw-ctl:hover { background: color-mix(in srgb, var(--pi-text, #15131b) 8%, transparent); }
     #piw-ctl.piw-muted { opacity: .7; }
@@ -37,6 +40,7 @@
       color: color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent);
     }
     #piw-menu {
+      -webkit-app-region: no-drag;
       display: none; position: absolute; top: 3px;
       left: 0; right: 0; margin-left: auto; margin-right: auto;
       width: min(260px, calc(100vw - 24px)); box-sizing: border-box;
@@ -99,17 +103,23 @@
     #piw-menu button:hover svg { stroke: var(--pi-text, #15131b); }
     #piw-upd {
       display: none; padding: 7px 10px 5px; margin: 4px 6px 0;
-      border-top: 1px solid var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent));
       white-space: nowrap;
       font: 400 12px/1.4 var(--pi-font, system-ui, sans-serif);
       color: var(--pi-muted, color-mix(in srgb, var(--pi-text, #15131b) 60%, transparent));
     }
+    /* Divider above the Check-updates row: the update area is reachable
+       in both menu states (running and stopped). */
+    #piw-menu .piw-div { border-top: 1px solid var(--pi-border-muted, color-mix(in srgb, var(--pi-text, #15131b) 14%, transparent)); margin-top: 4px; border-radius: 0; }
+    #piw-mlist button .piw-mtitle { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+    #piw-mlist button .piw-mcheck { color: var(--pi-accent, #0969da); }
+    #piw-mlist button.piw-off { opacity: .55; }
     #piw-upd.piw-upd-click {
       cursor: pointer;
       color: var(--pi-accent, #0969da);
     }
     #piw-upd.piw-upd-click:hover { text-decoration: underline; }
     .piw-wbtn {
+      -webkit-app-region: no-drag;
       width: 46px; height: ${H}px; border: none; border-radius: 0;
       background: transparent; color: inherit; cursor: default; display: flex;
       align-items: center; justify-content: center; padding: 0; flex: none;
@@ -132,7 +142,9 @@
       '<button data-act="stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>' +
       '<button data-act="restart"><svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Restart</button>' +
       '<button data-act="monitor"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Monitoring</button>' +
-      '<button data-act="check"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Check updates</button>' +
+      '<div class="piw-sect" id="piw-mh" style="display:none">Available Models</div>' +
+      '<div id="piw-mlist"></div>' +
+      '<button data-act="check" class="piw-div"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>Check updates</button>' +
       '<div id="piw-upd"></div>' +
     '</div>' +
     '<span class="piw-spacer"></span>' +
@@ -158,11 +170,15 @@
       else if (m === "start") await fetch(HOST + "/start");
       else if (m === "stop") await fetch(HOST + "/stop");
       else if (m === "monitor") await fetch(HOST + "/monitor");
+      else if (m === "restart") await fetch(HOST + "/restart");
       else if (m === "check") await fetch(HOST + "/check");
       else if (m === "update") await fetch(HOST + "/update");
       else if (m === "dragstart") await win("start_dragging");
       else if (m.startsWith("switch:")) {
         await fetch(HOST + "/switch?pack=" + encodeURIComponent(m.slice(7)));
+      }
+      else if (m.startsWith("select:")) {
+        await fetch(HOST + "/select?cfg=" + encodeURIComponent(m.slice(7)));
       }
       else throw new Error("unknown " + m);
     } catch (e) {
@@ -307,6 +323,10 @@
       // The check-result segment stays hidden until the user asks for it.
       updShown = false;
       updEl.style.display = "none";
+      // Stopped engine: the panel is the model picker, not the engine menu.
+      const stopped = state && !state.running && !state.loading;
+      setMenuMode(stopped);
+      if (stopped) loadModels();
       ctl.classList.add("piw-open");
       if (REDUCED) {
         menu.classList.add("show");
@@ -354,6 +374,53 @@
         menu.classList.remove("show", "piw-closing");
         clearMenuBox();
       }, 120);
+    }
+
+    // Menu shape follows the engine state: running shows the engine menu,
+    // stopped shows the model picker; Check updates stays reachable below
+    // the divider in both.
+    const mhEl = $("piw-mh");
+    const mlistEl = $("piw-mlist");
+    const engBtns = () =>
+      Array.from(document.querySelectorAll('#piw-menu button[data-act="stop"], #piw-menu button[data-act="restart"], #piw-menu button[data-act="monitor"]'));
+    function setMenuMode(stopped) {
+      engEl.style.display = stopped ? "none" : "";
+      for (const b of engBtns()) b.style.display = stopped ? "none" : "";
+      mhEl.style.display = stopped ? "" : "none";
+      mlistEl.style.display = stopped ? "" : "none";
+    }
+    // The models folder is read here only — on menu open with the engine
+    // stopped. No background scanning.
+    function loadModels() {
+      mlistEl.textContent = "";
+      fetch(HOST + "/models")
+        .then((r) => r.json())
+        .then((items) => {
+          if (!state || state.running || state.loading) return;
+          for (const it of items) {
+            const b = document.createElement("button");
+            b.dataset.cfg = it.cfg;
+            const t = document.createElement("span");
+            t.className = "piw-mtitle";
+            t.textContent = it.title;
+            b.appendChild(t);
+            if (it.current) {
+              const c = document.createElement("span");
+              c.className = "piw-mcheck";
+              c.textContent = "\u2713";
+              b.appendChild(c);
+            }
+            mlistEl.appendChild(b);
+          }
+          if (!items.length) {
+            const e = document.createElement("button");
+            e.className = "piw-off";
+            e.disabled = true;
+            e.textContent = "No serve configs found";
+            mlistEl.appendChild(e);
+          }
+        })
+        .catch(() => {});
     }
 
     // The background engine update writes its progress into
@@ -406,10 +473,12 @@
 
     $("piw-ctl").onclick = (e) => {
       e.stopPropagation();
-      // Inactive engine: the click is a launch attempt, not a menu.
+      // Inactive engine: the click opens the model picker; the pick itself
+      // launches the engine on the chosen serve config.
       const active = state && (state.running || state.loading);
       if (!active) {
-        host("start");
+        if (!menu.classList.contains("show")) openMenu();
+        else closeMenu();
         return;
       }
       // Active engine: hover opens the menu; a click only makes sure it is
@@ -418,8 +487,9 @@
     };
     menu.addEventListener("click", (e) => {
       const btn = e.target.closest && e.target.closest("button");
-      const act = btn && btn.dataset.act;
-      if (!act) return;
+      if (!btn) return;
+      const act = btn.dataset.act;
+      if (!act && !btn.dataset.cfg) return;
       if (act === "check") {
         // Event-driven: show "Checking…" now, then apply the server's answer
         // straight from the fetch — the outcome never waits on a poll.
@@ -441,7 +511,8 @@
         return;
       }
       closeMenu();
-      if (act === "restart" && state) host("switch:" + state.cfg_pack);
+      if (btn.dataset.cfg) host("select:" + btn.dataset.cfg);
+      else if (act === "restart") host("restart");
       else if (act === "stop") host("stop");
       else if (act === "monitor") host("monitor");
     });
