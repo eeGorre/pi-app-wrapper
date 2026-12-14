@@ -1,5 +1,10 @@
 
 (() => {
+  // The initialization script runs in every frame of the webview, including
+  // the stats iframe and any iframe a page embeds. The bar belongs to the
+  // top document only.
+  if (window.self !== window.top) return;
+
   // Bar height in physical pixels: divide by the page scale so the bar
   // stays 44 physical pixels tall on scaled displays.
   const H = Math.round(44 / (window.devicePixelRatio || 1));
