@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -221,18 +221,7 @@ pub fn launch_basalt(cfg: &AppConfig, serve_cfg: &std::path::Path) -> std::io::R
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
-    let child = cmd.spawn()?;
-    ENGINE_LAUNCHES.fetch_add(1, Ordering::Relaxed);
-    Ok(child)
-}
-
-/// Engine launches since the wrapper started: every spawn site (start,
-/// restart, model switch, auto-relaunch) funnels through launch_basalt, so
-/// this counts them all. The bar's composer overlay shows launches-1 as
-/// restart cycles (↻).
-pub static ENGINE_LAUNCHES: AtomicU32 = AtomicU32::new(0);
-pub fn engine_launches() -> u32 {
-    ENGINE_LAUNCHES.load(Ordering::Relaxed)
+    cmd.spawn()
 }
 
 /// Last non-empty log line: the honest reason a launch failed (e.g. the
