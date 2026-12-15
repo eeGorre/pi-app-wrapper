@@ -882,6 +882,76 @@
       host("max");
     });
 
+    // Composer overlay: a wrapper-owned widget anchored beside the pi-web
+    // status bar: model-context tokens (ctx) and engine restart cycles (↻).
+    // pi-web's DOM is never mutated in place: the widget is a sibling node
+    // inserted next to the lit-rendered div.bar, and a MutationObserver
+    // re-anchors it whenever lit re-renders the row. Context tokens are
+    // read (not written) from the bar's rendered "{percent}/{size}" text;
+    // the restart count arrives from the host via /state.
+
+    let cwBar = null, cwHost = null;
+    const cw = document.createElement("span");
+    cw.className = "piw-cw";
+    cw.style.cssText = "margin-right:10px;font-variant-numeric:tabular-nums;white-space:pre";
+    // The whole pi-web UI lives inside the <pi-web-app> shadow root (and
+    // nested shadow roots below it), so the status bar must be found by
+    // walking across shadow boundaries. The DOM is windowed (only visible
+    // messages render), which keeps the walk cheap at the 1 s poll cadence.
+    function findStatusBar() {
+      const walk = (root, depth) => {
+        if (depth > 24) return null;
+        for (const el of root.querySelectorAll("*")) {
+          if (el.shadowRoot) {
+            const r = walk(el.shadowRoot, depth + 1);
+            if (r) return r;
+          }
+          const cls = (el.className && String(el.className)) || "";
+          if (el.tagName === "DIV" && cls.split(/\s+/).includes("bar")) {
+            const t = el.textContent || "";
+            if (/\u2191/.test(t) && /\u2193/.test(t)) return el;
+          }
+        }
+        return null;
+      };
+      return walk(document, 0);
+    }
+
+    function composerWidgets() {
+      const sb = findStatusBar();
+      const anchored = sb && cw.parentNode === sb.parentNode && sb.previousElementSibling === cw;
+      if (!anchored) {
+        if (cw.parentNode) cw.parentNode.removeChild(cw);
+        cwBar = sb;
+        cwHost = sb ? sb.parentNode : null;
+        if (cwHost) {
+          cwHost.insertBefore(cw, sb);
+          cw.style.color = getComputedStyle(sb).color;
+          if (!cwHost.__piwCwObs) {
+            cwHost.__piwCwObs = new MutationObserver(() => composerWidgets());
+            cwHost.__piwCwObs.observe(cwHost, { childList: true });
+          }
+        }
+      }
+      if (!sb) return;
+      const m = /(\d+(?:[.,]\d+)?)\s*%\s*\/\s*(\d+(?:[.,]\d+)?)([KMkm])?/.exec(sb.textContent);
+      let ctx = "ctx \u2013";
+      if (m) {
+        const pct = parseFloat(m[1].replace(",", "."));
+        let size = parseFloat(m[2].replace(",", "."));
+        const u = (m[3] || "").toUpperCase();
+        if (u === "K") size *= 1e3;
+        else if (u === "M") size *= 1e6;
+        if (size > 0 && isFinite(pct)) {
+          const tok = Math.round((pct / 100) * size);
+          ctx = "ctx " + (tok >= 1e6 ? (tok / 1e6).toFixed(1) + "M" : tok >= 1e4 ? Math.round(tok / 1e3) + "K" : (tok / 1e3).toFixed(1) + "K");
+        }
+      }
+      const launches = (state && state.engine_launches) || 0;
+      cw.textContent = ctx + "  \u21BB" + Math.max(0, launches - 1);
+      cw.title = "Tokens in the model's current context; \u21BB = engine restart cycles since the wrapper started (" + launches + " launches)";
+    }
+
     let polling = false;
     async function poll() {
       if (polling || document.hidden) return;
@@ -890,6 +960,7 @@
         const r = await fetch(HOST + "/state");
         state = await r.json();
         render();
+        composerWidgets();
       } catch (e) {
         /* server not up yet */
       } finally {

@@ -10,7 +10,7 @@ use std::time::Duration;
 use tauri::Manager;
 
 use crate::backend::{
-    launch_basalt as launch_basalt_with, list_serve_configs, restart_engine_thread,
+    engine_launches, launch_basalt as launch_basalt_with, list_serve_configs, restart_engine_thread,
     select_serve_thread, Active, AppConfig, http_get, kill_basalt, launch_error_tail, port_open,
     switch_model_thread,
 };
@@ -36,6 +36,9 @@ pub struct BarState {
     pub(crate) stats_url: String,
     /// Live text of the background engine update, shown by the bar.
     pub(crate) update_status: String,
+    /// Engine launches since the wrapper started; the composer overlay shows
+    /// this minus one as the restart-cycle count.
+    pub(crate) engine_launches: u32,
 }
 pub type Shared = Arc<Mutex<BarState>>;
 
@@ -51,6 +54,7 @@ pub fn poll_loop(state: Shared, basalt_port: u16, active: Active) {
     let mut alias: Option<String> = None;
     loop {
         let cfg = active.lock().map(|p| p.clone()).unwrap_or_default();
+        snap.engine_launches = engine_launches();
         if let Ok(text) = std::fs::read_to_string(&cfg) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
                 snap.cfg_pack = v["models"][0]["model"]
