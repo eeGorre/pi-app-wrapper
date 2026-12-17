@@ -242,7 +242,7 @@
        line with breathing room, so a highlighted item never merges with it.
        The update area is reachable in both menu states. */
     #piw-menu .piw-msep {
-      height: 1px; margin: 8px 10px 4px;
+      height: 1px; margin: 4px 10px 4px;
       background: color-mix(in srgb, var(--pi-text, #15131b) 8%, transparent);
     }
     #piw-mlist button .piw-mtitle { flex: 1; overflow: hidden; text-overflow: ellipsis; }
