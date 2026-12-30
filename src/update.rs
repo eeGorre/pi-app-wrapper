@@ -68,7 +68,18 @@ fn ver_lt(a: &str, b: &str) -> bool {
     }
 }
 
+/// Copy a release entry into place: directories recurse, plain files are
+/// copied as-is. The release zips carry top-level files (LICENSE, README.md,
+/// pyproject.toml, uv.lock), so the swap loop meets both kinds.
 fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let md = fs::symlink_metadata(src)?;
+    if !md.is_dir() {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src, dst)?;
+        return Ok(());
+    }
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -134,6 +145,60 @@ fn download(state: &Shared, url: &str, total: u64, dest: &Path) -> std::io::Resu
     }
 }
 
+/// `uv sync` in the installed source tree so the Python environment matches
+/// the new uv.lock (v0.11.0+ bumps deps; the old venv then fails doctor).
+/// UV_PROJECT_ENVIRONMENT keeps the existing .venv location (source tree or
+/// its parent) instead of letting uv create a fresh one elsewhere.
+/// Project-local uv first (D:\AI\basalt\uv.exe), then home, then PATH.
+/// The machine policy is uv-per-project, not system-wide.
+fn uv_path(home: &Path) -> Option<std::path::PathBuf> {
+    [
+        home.parent().map(|p| p.join("uv.exe")),
+        Some(home.join("uv.exe")),
+        None,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| p.exists())
+    .or_else(|| {
+        ["uv.exe", "uv"]
+            .iter()
+            .find(|n| {
+                let mut c = Command::new(*n);
+                c.arg("--version");
+                hidden(&mut c);
+                c.output().map(|o| o.status.success()).unwrap_or(false)
+            })
+            .map(|n| std::path::PathBuf::from(*n))
+    })
+}
+
+/// Sync the venv to the lock found in `proj` (used both forward — the new
+/// tree — and backward — the restored tree — so a rollback never leaves the
+/// venv paired with the wrong engine).
+fn uv_sync_at(proj: &Path, venv: &Path) -> Result<(), String> {
+    let uv = uv_path(proj).ok_or("uv not found: put uv.exe in the project root")?;
+    let mut c = Command::new(&uv);
+    c.current_dir(proj);
+    c.env("UV_PROJECT_ENVIRONMENT", venv);
+    c.args(["sync"]);
+    hidden(&mut c);
+    let out = c.output().map_err(|e| format!("uv sync failed to start: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "uv sync failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// uv must exist before we stop the engine, so a missing tool never leaves
+/// the machine half-updated.
+fn uv_available(home: &Path) -> bool {
+    uv_path(home).is_some()
+}
+
 /// Launch the engine and wait for its port, like the bar's start flow.
 fn relaunch_wait(cfg: &AppConfig, active: &Active) -> Result<(), String> {
     let serve = active
@@ -141,7 +206,7 @@ fn relaunch_wait(cfg: &AppConfig, active: &Active) -> Result<(), String> {
         .map(|p| p.clone())
         .unwrap_or_else(|_| cfg.basalt_config.clone());
     let mut child = launch_basalt(cfg, &serve).map_err(|e| format!("launch failed: {e}"))?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
     loop {
         if port_open("127.0.0.1", cfg.basalt_port) {
             return Ok(());
@@ -244,7 +309,10 @@ fn do_check(state: &Shared, cfg: &AppConfig) -> Result<String, String> {
     let current =
         engine_version(&cfg.basalt_exe).ok_or("cannot read the installed version")?;
     if !ver_lt(&current, &tag) {
-        return Ok(format!("Up to date — v{current}"));
+        let shown = parse_ver(&current)
+            .map(|v| v.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("."))
+            .unwrap_or_else(|| current.clone());
+        return Ok(format!("Up to date — v{shown}"));
     }
     Ok(format!("Update available — v{tag}"))
 }
@@ -256,7 +324,10 @@ fn do_install(state: &Shared, cfg: &AppConfig, active: &Active) -> Result<String
     let current =
         engine_version(&cfg.basalt_exe).ok_or("cannot read the installed version")?;
     if !ver_lt(&current, &tag) {
-        return Ok(format!("Up to date — v{current}"));
+        let shown = parse_ver(&current)
+            .map(|v| v.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("."))
+            .unwrap_or_else(|| current.clone());
+        return Ok(format!("Up to date — v{shown}"));
     }
 
     let home = basalt_home(&cfg.basalt_exe);
@@ -292,18 +363,29 @@ fn do_install(state: &Shared, cfg: &AppConfig, active: &Active) -> Result<String
         let ps = format!("Expand-Archive -LiteralPath '{zip_s}' -DestinationPath '{tmp_s}' -Force");
         let _ = run("powershell.exe", &["-NoProfile", "-Command", &ps]);
     }
-    let src = fs::read_dir(&tmp)
+    let src = match fs::read_dir(&tmp)
         .ok()
         .and_then(|rd| {
             rd.flatten()
                 .map(|e| e.path())
                 .find(|p| p.join("bin").join(&exe_name).exists())
-        })
-        .ok_or("release layout unexpected (no bin/basalt.exe)")?;
+        }) {
+        Some(p) => p,
+        None => {
+            rm_rf(&tmp);
+            return Err("release layout unexpected (no bin/basalt.exe)".to_string());
+        }
+    };
 
-    // 6. The staged binary must report the new version.
+    // 6. The staged binary must report the new version. v0.11.0+ appends a
+    //    git hash ("v0.11.0 (14a54d7236)"), so compare parsed versions, not
+    //    raw strings.
     let staged_ver = engine_version(&src.join("bin").join(&exe_name));
-    if staged_ver.as_deref() != Some(tag.as_str()) {
+    let staged_ok = match (&staged_ver, parse_ver(tag.as_str())) {
+        (Some(s), Some(tv)) => parse_ver(s).as_deref() == Some(tv.as_slice()),
+        _ => false,
+    };
+    if !staged_ok {
         rm_rf(&tmp);
         return Err(format!(
             "staged binary reports {:?}, expected v{tag}",
@@ -312,7 +394,24 @@ fn do_install(state: &Shared, cfg: &AppConfig, active: &Active) -> Result<String
     }
 
     // 7. Stop the engine, then swap. The old backup goes away first: only
-    //    the immediately previous version is ever kept.
+    //    the immediately previous version is ever kept. uv is required for
+    //    the post-swap venv sync, so check before killing anything.
+    if !uv_available(&home) {
+        rm_rf(&tmp);
+        return Err(
+            "update needs uv for `uv sync` after the swap; put uv.exe in the project root".to_string(),
+        );
+    }
+    let venv = home
+        .join(".venv")
+        .exists()
+        .then(|| home.join(".venv"))
+        .or_else(|| {
+            home.parent()
+                .map(|p| p.join(".venv"))
+                .filter(|p| p.exists())
+        })
+        .unwrap_or_else(|| home.join(".venv"));
     set_status(state, "Installing…");
     kill_basalt(&exe_name, cfg.basalt_port);
     let backup = home.join(BACKUP);
@@ -328,8 +427,18 @@ fn do_install(state: &Shared, cfg: &AppConfig, active: &Active) -> Result<String
             let name = entry.file_name().to_string_lossy().to_string();
             let dst = home.join(&name);
             if dst.exists() {
-                // Same volume, so the rename is instant; copy as fallback.
-                if fs::rename(&dst, backup.join(&name)).is_err() {
+                // Same volume, so rename is instant; retry briefly in case
+                // Windows is still releasing handles from the killed engine,
+                // then fall back to copy + delete.
+                let mut renamed = false;
+                for _ in 0..20 {
+                    if fs::rename(&dst, backup.join(&name)).is_ok() {
+                        renamed = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                if !renamed {
                     copy_dir(&dst, &backup.join(&name))
                         .map_err(|e| format!("{name} backup failed: {e}"))?;
                     rm_rf(&dst);
@@ -344,15 +453,41 @@ fn do_install(state: &Shared, cfg: &AppConfig, active: &Active) -> Result<String
     })();
     if let Err(e) = swap {
         rollback(&home, &backup, &moved, &installed);
+        if home.join("uv.lock").exists() {
+            let _ = uv_sync_at(&home, &venv);
+        }
         let _ = relaunch_wait(cfg, active);
         rm_rf(&tmp);
         return Err(format!("{e} (rolled back)"));
     }
 
-    // 8. Relaunch; a new engine that does not come up rolls the swap back.
+    // 7b. Sync the Python environment to the new uv.lock. On failure the
+    //    swap stays in place (venv and lock now agree only after a manual
+    //    uv sync); rolling back would pair the old engine with the new
+    //    venv, which fails doctor just as loudly.
+    set_status(state, "Syncing Python environment…");
+    if let Err(e) = uv_sync_at(&home, &venv) {
+        rm_rf(&tmp);
+        return Err(format!(
+            "{e}; run `uv sync` in {} manually, then start the engine",
+            home.display()
+        ));
+    }
+
+    // 8. Relaunch; a new engine that does not come up rolls the swap back,
+    //    venv included, so the old engine starts against its own lock.
     set_status(state, "Restarting engine…");
     if let Err(e) = relaunch_wait(cfg, active) {
         rollback(&home, &backup, &moved, &installed);
+        if home.join("uv.lock").exists() {
+            if let Err(ve) = uv_sync_at(&home, &venv) {
+                rm_rf(&tmp);
+                return Err(format!(
+                    "engine did not come up on v{tag}: {e}; rollback venv sync failed: {ve}; run `uv sync` in {} manually",
+                    home.display()
+                ));
+            }
+        }
         let _ = relaunch_wait(cfg, active);
         rm_rf(&tmp);
         return Err(format!("engine did not come up on v{tag}: {e} (rolled back)"));
