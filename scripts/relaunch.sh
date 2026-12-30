@@ -41,6 +41,6 @@ fi
 # WebView2 loader reads these args at environment creation. Remove the export
 # once the real cause of the freeze/FPS gap is confirmed.
 export WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--ignore-gpu-blocklist --enable-gpu-rasterization --use-angle=vulkan"
-cd "$DEST" && setsid nohup "./PiHarness.exe" >/dev/null 2>&1 &
+cd "$DEST" && setsid nohup "./PiHarness.exe" >/dev/null 2>&1 </dev/null &
 sleep 6
 echo "relaunched from local path"
