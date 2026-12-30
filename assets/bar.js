@@ -9,6 +9,10 @@
     return;
   }
 
+  // Cold start: the shell opens on about:blank while WSL boots; the bar
+  // belongs to the real (http/https) app document only.
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+
   // The basalt stats page colors everything off a handful of :root tokens
   // (--basalt-*, --fg*, --line*, --accent); overriding those plus the two
   // hardcoded translucent bars re-skins the whole page. The theme arrives

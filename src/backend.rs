@@ -86,13 +86,14 @@ pub fn port_open(host: &str, port: u16) -> bool {
 /// Antigravity-style backend lifecycle: if PI WEB is not listening, ask WSL
 /// to start its systemd user services and wait for the port. `systemctl
 /// start` on an already-active unit is a no-op, so this stays safe when the
-/// backend is merely slow to come up.
-pub fn ensure_backend(url: &str) {
+/// backend is merely slow to come up. Returns `true` once the port accepts
+/// connections, `false` when every attempt timed out.
+pub fn ensure_backend(url: &str) -> bool {
     let Some((host, port)) = url_host_port(url) else {
-        return;
+        return true;
     };
     if !LOCAL_HOSTS.contains(&host.as_str()) {
-        return;
+        return true;
     }
     // Start both units unconditionally: `systemctl start` is a no-op on
     // active units, and an open pi-web port says nothing about the session
@@ -104,16 +105,26 @@ pub fn ensure_backend(url: &str) {
     for _attempt in 0..3 {
         let mut cmd = Command::new("wsl.exe");
         cmd.args(["--", "bash", "-lc", script]);
+        // Null stdin: wsl.exe must never attach to the (hidden) console.
+        cmd.stdin(std::process::Stdio::null());
         no_window(&mut cmd);
         match cmd.output() {
             Ok(o) if o.status.success() => {}
-            Ok(o) => eprintln!("pi-harness: wsl start exit {}", o.status),
+            Ok(o) => {
+                let err = String::from_utf8_lossy(&o.stderr);
+                let err = err.trim();
+                if err.is_empty() {
+                    eprintln!("pi-harness: wsl start exit {}", o.status);
+                } else {
+                    eprintln!("pi-harness: wsl start exit {}: {err}", o.status);
+                }
+            }
             Err(e) => eprintln!("pi-harness: wsl start failed: {e}"),
         }
         let deadline = Instant::now() + Duration::from_secs(BACKEND_WAIT_SECS / 3);
         while Instant::now() < deadline {
             if port_open(&host, port) {
-                return;
+                return true;
             }
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -122,6 +133,19 @@ pub fn ensure_backend(url: &str) {
         "pi-web did not accept connections on {}:{} within {}s",
         host, port, BACKEND_WAIT_SECS
     );
+    false
+}
+
+/// True when the UI is reachable right now (or the URL is not a local one,
+/// in which case there is nothing for WSL to bring up).
+pub fn backend_ready(url: &str) -> bool {
+    let Some((host, port)) = url_host_port(url) else {
+        return true;
+    };
+    if !LOCAL_HOSTS.contains(&host.as_str()) {
+        return true;
+    }
+    port_open(&host, port)
 }
 
 /// CREATE_NO_WINDOW for spawned console helpers.

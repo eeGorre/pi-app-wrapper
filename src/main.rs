@@ -28,6 +28,19 @@ const MONO_ICO: &[u8] = include_bytes!("../assets/pi-logo-48-mono.png");
 /// The injected title bar / control surface.
 const BAR_SCRIPT: &str = include_str!("../assets/bar.js");
 
+/// Dark loading page painted onto the cold-start `about:blank` document
+/// (bar.js stays out of non-http documents, see its protocol guard).
+const LOADING_PAGE: &str = r#"
+document.title = "Pi Harness";
+document.body.style.cssText = "margin:0;min-height:100vh;background:#131118;color:#e8e4f0;font:14px/1.6 system-ui,sans-serif;display:flex;align-items:center;justify-content:center";
+document.body.innerHTML = "<div style='text-align:center'>Starting WSL &amp; pi-web&hellip;<div style='opacity:.55;margin-top:8px'>this window opens automatically once the backend is listening</div></div>";
+"#;
+
+/// Painted when the backend never came up within the wait budget.
+const LOADING_FAILED: &str = r#"
+document.body.innerHTML = "<div style='text-align:center'>pi-web did not start<div style='opacity:.55;margin-top:8px'>WSL is unreachable or the pi-web units failed; check the WSL state and retry</div></div>";
+"#;
+
 fn main() {
     let cfg = load_config();
     let url = cfg.ui_url.clone();
@@ -73,14 +86,21 @@ fn main() {
                 std::thread::spawn(move || poll_loop(s, cfg.basalt_port, act));
             }
             let win_icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
+            // Cold start: when the backend is not listening yet, open a dark
+            // loading page and navigate to the real UI once WSL is up.
+            let ready_now = backend::backend_ready(&url);
+            let parsed_url = url
+                .parse()
+                .unwrap_or_else(|_| AppConfig::default().ui_url.parse().unwrap());
+            let initial_url = if ready_now {
+                parsed_url
+            } else {
+                "about:blank".parse().unwrap()
+            };
             let win = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
-                tauri::WebviewUrl::External(
-                    url.parse().unwrap_or_else(|_| {
-                        AppConfig::default().ui_url.parse().unwrap()
-                    }),
-                ),
+                tauri::WebviewUrl::External(initial_url),
             )
             .title("Pi Harness")
             .icon(win_icon.clone())?
@@ -95,6 +115,9 @@ fn main() {
                 &format!("http://127.0.0.1:{}", cfg.state_port),
             ))
             .build()?;
+            if !ready_now {
+                let _ = win.eval(LOADING_PAGE);
+            }
 
             let icon = tauri::image::Image::from_bytes(COLOR_ICO)?;
             let open_item = tauri::menu::MenuItem::with_id(
@@ -178,9 +201,26 @@ fn main() {
                 }
             });
 
-            // Bring the pi-web backend up off the UI thread.
+            // Bring the pi-web backend up off the UI thread. On a cold start
+            // the loading page navigates to the real UI once the port opens;
+            // when already warm this only ensures pi-web-sessiond is active.
             let url_bg = url;
-            std::thread::spawn(move || ensure_backend(&url_bg));
+            let win_boot = win.clone();
+            let cold = !ready_now;
+            std::thread::spawn(move || {
+                let ready = ensure_backend(&url_bg);
+                if !cold {
+                    return;
+                }
+                if ready {
+                    let target = url_bg
+                        .parse()
+                        .unwrap_or_else(|_| AppConfig::default().ui_url.parse().unwrap());
+                    let _ = win_boot.navigate(target);
+                } else {
+                    let _ = win_boot.eval(LOADING_FAILED);
+                }
+            });
 
             show_main(app.handle());
             Ok(())
