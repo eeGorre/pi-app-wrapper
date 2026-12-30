@@ -78,13 +78,19 @@ pub fn poll_loop(state: Shared, basalt_port: u16, active: Active) {
                 snap.loading = false;
             }
         }
+        if let Some(body) = http_get(basalt_port, "/v1/status") {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some(ver) = v["engine"].as_str().map(|s| s.trim_start_matches('v').trim()) {
+                    if !ver.is_empty() {
+                        snap.version = ver.to_string();
+                    }
+                }
+            }
+        }
         if let Some(body) = http_get(basalt_port, "/metrics") {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
                 if let Some(m) = v["engine"]["model"].as_str() {
                     snap.model = m.to_string();
-                }
-                if let Some(vv) = v["engine"]["version"].as_str() {
-                    snap.version = vv.to_string();
                 }
                 snap.generating = v["live"]["state"].as_str().unwrap_or("idle") != "idle";
                 // Mirror the stats page Speed card exactly: the live 2 s
